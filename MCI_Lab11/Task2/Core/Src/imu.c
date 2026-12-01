@@ -185,16 +185,29 @@ void IMU_Calibrate(IMU_t *imu)
         HAL_Delay(CAL_DELAY_MS);
     }
 
+    /* Held still, every gyro axis should read zero, so its whole average is
+       error. This works in any position, because rotation is zero whichever
+       way the robot is lying. */
     for (int i = 0; i < 3; i++)
     {
-        imu->acc_bias[i]  = acc_sum[i]  / CAL_SAMPLES;
         imu->gyro_bias[i] = gyro_sum[i] / CAL_SAMPLES;
     }
 
-    /* Held still, every gyro axis should read zero, so its whole average is
-       error. The accelerometer is different: the up axis should still read
-       1 g afterwards, because gravity is signal and not an offset. */
+#if CAL_ACCEL
+    /* Zeroing the accelerometer assumes the robot is held exactly upright,
+       because whatever tilt it has is treated as offset. The up axis keeps its
+       1 g, since gravity is signal and not an offset. */
+    for (int i = 0; i < 3; i++)
+    {
+        imu->acc_bias[i] = acc_sum[i] / CAL_SAMPLES;
+    }
     imu->acc_bias[ACC_UP_AXIS] -= ACC_UP_SIGN * 1.0f;
+#else
+    /* Accelerometer left as it is, so the angle always means the same thing
+       and a fixed balance point can be used. Its small factory offset is just
+       part of that fixed number. */
+    (void)acc_sum;
+#endif
 
     uprintf("Gyro offset = %.3f, %.3f, %.3f deg/s\r\n",
             imu->gyro_bias[0], imu->gyro_bias[1], imu->gyro_bias[2]);

@@ -31,6 +31,17 @@ static volatile float drive_turn_target = 0.0f;
 static float drive_lean = 0.0f;
 static float drive_turn = 0.0f;
 
+/* Speed loop (SPEED_LOOP 1). The target is written by the main loop; the rest
+   is only touched inside the ISR. */
+static volatile float speed_target = 0.0f;  /* percent, + = forward        */
+static float speed_ramped = 0.0f;           /* target, eased in            */
+static float speed_est    = 0.0f;           /* averaged motor command      */
+static float speed_int    = 0.0f;           /* sum of speed error * dt     */
+static float speed_lean   = 0.0f;           /* lean the speed loop asks for*/
+static float last_output  = 0.0f;           /* previous motor command      */
+static volatile float s_speed = 0.0f;       /* for printing                */
+static volatile float s_lean  = 0.0f;
+
 /* Written by the ISR, read by the main loop, so they must be volatile */
 static volatile float   s_acc_angle  = 0.0f;
 static volatile float   s_gyro_angle = 0.0f;
@@ -39,6 +50,7 @@ static volatile float   s_rate       = 0.0f;
 static volatile float   s_output     = 0.0f;
 static volatile uint8_t s_armed      = 0;
 static volatile uint8_t s_print_flag = 0;
+static volatile float   s_bal        = 0.0f;  /* average angle while standing */
 
 /* Measure the balance angle by averaging the filtered angle while the robot
    is held upright. Averaging removes the accelerometer's noise, so the stored
@@ -85,9 +97,18 @@ void Balance_Init(I2C_HandleTypeDef *hi2c, SPI_HandleTypeDef *hspi,
     IMU_Read(&imu);
     Tilt_Init(&tilt, &imu);
 
+#if USE_FIXED_SETPOINT
+    /* The balance point was measured once and stored in config.h, so there
+       is nothing to measure and the hold does not matter. */
+    setpoint = SETPOINT_FIXED_DEG;
+    (void)measure_setpoint;
+    uprintf("Setpoint = %.2f deg (fixed in config.h)\r\n", setpoint);
+#else
     uprintf("Measuring the balance angle, keep holding...\r\n");
     setpoint = measure_setpoint();
-    uprintf("Setpoint = %.2f deg\r\n", setpoint);
+    uprintf("Setpoint = %.2f deg (measured from the hold)\r\n", setpoint);
+#endif
+    s_bal = setpoint;
 
     PID_Init(&pid, PID_KP, PID_KI, PID_KD);
     Motor_Init(htim_right, htim_left);
@@ -131,6 +152,49 @@ void Balance_SetDrive(float lean_deg, float turn_pct)
 {
     drive_lean_target = lean_deg;
     drive_turn_target = turn_pct;
+}
+
+void Balance_SetSpeed(float speed_pct)
+{
+    speed_target = speed_pct;
+}
+
+/* Clear the speed loop, e.g. after a fall, so it restarts from rest */
+static void speed_loop_reset(void)
+{
+    speed_target = 0.0f;
+    speed_ramped = 0.0f;
+    speed_est    = 0.0f;
+    speed_int    = 0.0f;
+    speed_lean   = 0.0f;
+    last_output  = 0.0f;
+}
+
+/* The speed loop: compare the estimated speed with the target and decide how
+   far to lean. Runs every DT inside the ISR but reacts over about a second,
+   much slower than the balance loop, so the two do not fight. */
+static float speed_loop_step(void)
+{
+    /* Ease the target in, so starting and stopping are gentle */
+    speed_ramped = ramp_towards(speed_ramped, speed_target, SPEED_RAMP * DT);
+
+    /* Speed estimate: the motor command averaged over SPEED_FILTER_S. The
+       quick back-and-forth corrections of balancing cancel out; what is left
+       is the steady part, which is what sets the wheel speed. */
+    speed_est += (last_output - speed_est) * (DT / SPEED_FILTER_S);
+
+    float err = speed_ramped - speed_est;
+
+    /* I term, with a clamp so it can never ask for more than the lean limit */
+    speed_int += err * DT;
+    const float int_max = SPEED_LEAN_MAX / SPEED_KI;
+    if (speed_int >  int_max) speed_int =  int_max;
+    if (speed_int < -int_max) speed_int = -int_max;
+
+    float lean = SPEED_KP * err + SPEED_KI * speed_int;
+    if (lean >  SPEED_LEAN_MAX) lean =  SPEED_LEAN_MAX;
+    if (lean < -SPEED_LEAN_MAX) lean = -SPEED_LEAN_MAX;
+    return lean;
 }
 
 void Balance_Step(void)
@@ -231,31 +295,52 @@ void Balance_Step(void)
         drive_turn_target = 0.0f;
         drive_lean = 0.0f;
         drive_turn = 0.0f;
+        speed_loop_reset();
     }
     else
     {
         /* 2. Ease the driving command in, then shift the balance target by
-              the lean. Forward/backward is nothing more than this offset. */
+              the lean. With the speed loop on, the speed loop chooses the
+              lean so the robot holds a steady speed (or stands still). */
         drive_lean = ramp_towards(drive_lean, drive_lean_target,
                                   DRIVE_LEAN_RAMP * DT);
         drive_turn = ramp_towards(drive_turn, drive_turn_target,
                                   DRIVE_TURN_RAMP * DT);
         float target = setpoint + DRIVE_DIR_SIGN * drive_lean;
+#if SPEED_LOOP
+        speed_lean = speed_loop_step();
+        target += speed_lean;
+#endif
 
         /* 3. The controller uses the filtered angle as its feedback and the
               gyroscope rate for its derivative term. */
         output = PID_Update(&pid, target, tilt.angle, tilt.rate, DT);
+        last_output = output;
 
         /* 4. Same output to both wheels keeps it upright; the turn is added
               to one wheel and taken from the other. */
         drive_motors(output, DRIVE_TURN_SIGN * drive_turn);
         driving = 1;
+
+        /* Average angle while standing still. Over a few seconds the robot
+           can only stay up by hovering around its true balance point, so
+           this average IS that point, however well it was held at start-up.
+           Not updated while driving, because then it leans on purpose. */
+        if (drive_lean_target == 0.0f && drive_turn_target == 0.0f
+            && drive_lean == 0.0f && drive_turn == 0.0f
+            && speed_target == 0.0f && speed_ramped == 0.0f)
+        {
+            s_bal += (tilt.angle - s_bal) * (DT / BAL_AVG_SECONDS);
+        }
     }
 
 #endif
 
     /* Only simple mode drives; this keeps the other modes warning-free */
     (void)ramp_towards; (void)drive_motors; (void)drive_lean; (void)drive_turn;
+    (void)speed_loop_step; (void)speed_loop_reset;
+    s_speed = speed_est;
+    s_lean  = speed_lean;
 
     s_armed = driving;
     arm_led(driving);
@@ -306,12 +391,15 @@ void Balance_Print(void)
     float rate       = s_rate;
     float output     = s_output;
     uint8_t armed    = s_armed;
+    float bal        = s_bal;
+    float speed      = s_speed;
+    float lean       = s_lean;
     __enable_irq();
 
     /* Some output formats do not use every value; this keeps the compiler
        quiet without changing what is printed. */
     (void)acc_angle; (void)gyro_angle; (void)angle;
-    (void)rate; (void)output; (void)armed;
+    (void)rate; (void)output; (void)armed; (void)bal; (void)speed; (void)lean;
 
 #if AXIS_TEST
     uprintf("Acc %c=%6.2f g  Acc %c=%6.2f g  Gyro %c=%7.1f dps\r\n",
@@ -324,9 +412,9 @@ void Balance_Print(void)
     uprintf("%.2f,%.2f,%.2f,%.2f,%u\r\n",
             acc_angle, gyro_angle, angle, output, (unsigned)armed);
 #else
-    uprintf("acc=%7.2f gyro=%7.2f filt=%7.2f rate=%7.1f | PID=%7.2f%% %s\r\n",
+    uprintf("acc=%7.2f gyro=%7.2f filt=%7.2f rate=%7.1f | PID=%7.2f%% %s bal=%6.2f spd=%6.1f lean=%5.2f\r\n",
             acc_angle, gyro_angle, angle, rate, output,
-            armed ? "ARMED" : "waiting: stand it up");
+            armed ? "ARMED" : "waiting: stand it up", bal, speed, lean);
 #endif
 #endif
 }

@@ -41,12 +41,10 @@ typedef struct
 
 static const DemoStep_t demo[] =
 {
-    { +DRIVE_LEAN_DEG, 0.0f,            DEMO_MOVE_MS,  "forward"  },
-    { 0.0f,            0.0f,            DEMO_PAUSE_MS, "stop"     },
-    { -DRIVE_LEAN_DEG, 0.0f,            DEMO_MOVE_MS,  "backward" },
-    { 0.0f,            0.0f,            DEMO_PAUSE_MS, "stop"     },
-    { 0.0f,            +DRIVE_TURN_PCT, DEMO_TURN_MS,  "left"     },
-    { 0.0f,            -DRIVE_TURN_PCT, DEMO_TURN_MS,  "right"    },
+    { +DRIVE_LEAN_DEG, 0.0f, DEMO_MOVE_MS,  "forward"  },
+    { 0.0f,            0.0f, DEMO_PAUSE_MS, "stop"     },
+    { -DRIVE_LEAN_DEG, 0.0f, DEMO_MOVE_MS,  "backward" },
+    { 0.0f,            0.0f, DEMO_PAUSE_MS, "stop"     },
 };
 #define DEMO_STEPS  (sizeof(demo) / sizeof(demo[0]))
 
@@ -94,6 +92,41 @@ static uint8_t button_pressed(void)
     return 0;
 }
 
+#if SPEED_LOOP
+/* Speed-loop version: one press drives forward at a steady speed for as long
+   as it is left running; the next press stops it (it then stands balancing).
+   If the robot falls, driving is cancelled. */
+static void demo_poll(void)
+{
+    (void)demo_stop; (void)demo_begin_step;   /* used only by the timed demo */
+
+    if (button_pressed())
+    {
+        if (demo_running)
+        {
+            demo_running = 0;
+            Balance_SetSpeed(0.0f);
+            demo_led(0);
+            uprintf("> stop\r\n");
+        }
+        else
+        {
+            demo_running = 1;
+            Balance_SetSpeed(DRIVE_DIR_SIGN * SPEED_FWD_PCT);
+            demo_led(1);
+            uprintf("> forward\r\n");
+        }
+    }
+
+    if (demo_running && !Balance_IsArmed())
+    {
+        demo_running = 0;
+        Balance_SetSpeed(0.0f);
+        demo_led(0);
+        uprintf("Drive stopped: robot fell\r\n");
+    }
+}
+#else
 static void demo_poll(void)
 {
     if (button_pressed())
@@ -138,6 +171,7 @@ static void demo_poll(void)
         }
     }
 }
+#endif /* SPEED_LOOP */
 
 /* ------------------------------- Keyboard --------------------------------- */
 
@@ -165,16 +199,24 @@ static void keyboard_poll(void)
 
     switch (key)
     {
+#if SPEED_LOOP
+        case 'w': case 'W':
+            Balance_SetSpeed(+DRIVE_DIR_SIGN * SPEED_FWD_PCT); uprintf("> forward\r\n");  break;
+        case 's': case 'S':
+            Balance_SetSpeed(-DRIVE_DIR_SIGN * SPEED_FWD_PCT); uprintf("> backward\r\n"); break;
+#else
         case 'w': case 'W':
             Balance_SetDrive(+DRIVE_LEAN_DEG, 0.0f);  uprintf("> forward\r\n");  break;
         case 's': case 'S':
             Balance_SetDrive(-DRIVE_LEAN_DEG, 0.0f);  uprintf("> backward\r\n"); break;
+#endif
         case 'a': case 'A':
             Balance_SetDrive(0.0f, +DRIVE_TURN_PCT);  uprintf("> left\r\n");     break;
         case 'd': case 'D':
             Balance_SetDrive(0.0f, -DRIVE_TURN_PCT);  uprintf("> right\r\n");    break;
         case ' ': case 'x': case 'X':
-            Balance_SetDrive(0.0f, 0.0f);             uprintf("> stop\r\n");     break;
+            Balance_SetDrive(0.0f, 0.0f);
+            Balance_SetSpeed(0.0f);                   uprintf("> stop\r\n");     break;
         default:
             break;    /* any other key is ignored */
     }
@@ -187,7 +229,11 @@ void Remote_Init(UART_HandleTypeDef *huart)
 {
     uart = huart;
     demo_led(0);
+#if SPEED_LOOP
+    uprintf("Blue button: drive forward. Press again: stop.\r\n");
+#else
     uprintf("Press the blue USER button to run the drive demo\r\n");
+#endif
 #if REMOTE_UART_ENABLED
     uprintf("Keys: w fwd, s back, a left, d right, space stop\r\n");
 #endif
