@@ -25,6 +25,11 @@ void Balance_Step(void);
    from the main loop. Passing 0, 0 stops and just balances. */
 void Balance_SetDrive(float lean_deg, float turn_pct);
 
+/* Set the speed the speed loop should hold, in percent of motor power:
+   positive is forward, 0 is stand still. Ramped in by the control loop.
+   Only used with SPEED_LOOP 1. Safe to call from the main loop. */
+void Balance_SetSpeed(float speed_pct);
+
 /* True while the controller is armed and driving the motors. It arms itself
    once the robot has been held close to upright and steady, and disarms when
    the robot falls past the cutoff. */

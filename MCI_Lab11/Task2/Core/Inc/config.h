@@ -56,6 +56,29 @@
 #define SETPOINT_SAMPLES    200     /* 2 s of averaging                      */
 #define SETPOINT_DELAY_MS   10U
 
+/* Start-up calibration mode. CAL_ACCEL 1 and USE_FIXED_SETPOINT 0 is the
+   original behaviour that balanced: hold the robot upright and still during
+   start-up, and that hold becomes the balance point.
+
+   Optional, not yet confirmed on the robot: a fixed balance point, so the
+   hold stops mattering. It needs CAL_ACCEL 0, and that only works if the
+   accelerometer's up-axis sign is right (with CAL_ACCEL 0, an upright robot
+   must print acc and filt near 0, not near +/-180). If it is:
+     1. CAL_ACCEL 0, USE_FIXED_SETPOINT 0, flash, get it balancing.
+     2. Let it stand 10 s or more without pressing the button, cables slack,
+        and read the bal= value at the end of each terminal line.
+     3. Put it in SETPOINT_FIXED_DEG, set USE_FIXED_SETPOINT 1, flash.
+
+   bal= is printed in every mode: the robot's average angle while standing,
+   which is its true balance point. In the original mode it also shows how
+   far off the start-up hold was: bal= well away from the Setpoint printed at
+   start-up means the hold was off and the robot will drift.               */
+#define CAL_ACCEL           1       /* 1 = zero accel at start-up (as before)*/
+#define USE_FIXED_SETPOINT  0       /* 1 = use SETPOINT_FIXED_DEG below      */
+#define SETPOINT_FIXED_DEG  0.0f    /* the bal= value from step 2            */
+#define BAL_AVG_SECONDS     5.0f    /* how many seconds bal= averages over   */
+
+
 /* ===================== PID controller ====================================
    Output is a signed percentage of full motor power, -100 to +100.
 
@@ -66,7 +89,7 @@
    Expressed as behaviour, Kp reaches full output at about 46 degrees of lean
    rather than 12, which is far gentler than it first looks.                 */
 #define PID_KP              8.0f    /* full output at about 12 deg of lean   */
-#define PID_KI              0.0f    /* the working robot balances with Ki=0  */
+#define PID_KI              0.0f    /* angle loop is PD; the I lives in the speed loop below */
 /* Keep Kd in proportion to Kp. The working robot's own note says to hold
    KD = KP / 14, and that ratio is unit-free so it carries straight across:
       Kp  6 -> Kd 0.43      Kp 10 -> Kd 0.71
@@ -169,12 +192,47 @@
 
    Changes are ramped in gently, because a sudden jump in the target would
    kick the P term and make the robot lurch.                                  */
-#define DRIVE_LEAN_DEG      1.5f    /* target shift for w/s; bigger = faster  */
-#define DRIVE_TURN_PCT      15.0f   /* wheel difference for a/d               */
-#define DRIVE_LEAN_RAMP     1.0f    /* deg/s: eases into motion over ~1.5 s   */
-#define DRIVE_TURN_RAMP     20.0f   /* %/s: turns start and stop gently       */
+#define DRIVE_LEAN_DEG      2.0f    /* target shift; bigger = faster          */
+#define DRIVE_TURN_PCT      20.0f   /* wheel difference when turning          */
+#define DRIVE_LEAN_RAMP     2.0f    /* deg/s: full lean reached in 1 s        */
+#define DRIVE_TURN_RAMP     40.0f   /* %/s: full turn reached in ~0.6 s       */
+
+/* Button demo: forward, stop, backward, stop. Each leg must be clearly
+   longer than the ramp, or the robot spends the whole leg speeding up and
+   barely moves.                                                             */
+#define DEMO_MOVE_MS        3000U   /* each forward / backward leg            */
+#define DEMO_PAUSE_MS       2000U   /* standing still between legs            */
+#define DEMO_TURN_MS        2000U   /* unused by the demo (keyboard only)     */
 #define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if w drives it backwards */
 #define DRIVE_TURN_SIGN     1.0f    /* flip to -1.0f if a turns it right      */
+
+/* ===================== Speed loop (no encoders) ==========================
+   The balance loop above keeps the robot upright. This slower loop sits on
+   top and decides how far to lean, so the robot holds a steady speed instead
+   of creeping, speeding up, or tipping over while it drives.
+
+   Speed is estimated without encoders: a DC motor's speed settles in
+   proportion to the power it is given, so the motor command averaged over
+   about a second (SPEED_FILTER_S) is a measure of speed. Units are percent
+   of motor power.
+
+       lean = SPEED_KP * (target - speed) + SPEED_KI * (sum of that error)
+
+   Too slow -> lean forward a little more. Too fast -> lean back. The I term
+   removes what is left over, so the speed settles exactly on the target and
+   stays there for as long as the robot drives. With a target of 0 the same
+   loop stops the slow drift while standing, which also cancels most of a
+   slightly-off start-up hold.
+
+   Blue button: drive forward at SPEED_FWD_PCT. Press again: stop.
+   Set SPEED_LOOP 0 to go back to the plain balance + lean demo.             */
+#define SPEED_LOOP          1
+#define SPEED_FWD_PCT       15.0f   /* forward speed, percent of motor power */
+#define SPEED_RAMP          10.0f   /* percent per second: gentle start/stop */
+#define SPEED_FILTER_S      1.0f    /* seconds of averaging for the estimate */
+#define SPEED_KP            0.06f   /* degrees of lean per percent of error  */
+#define SPEED_KI            0.03f   /* degrees per (percent x second)        */
+#define SPEED_LEAN_MAX      4.0f    /* never lean more than this, degrees    */
 
 /* ===================== Terminal output ===================================
    Set PRINT_ENABLED to 0 to switch all serial output off. Note that this does
