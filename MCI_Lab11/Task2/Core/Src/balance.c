@@ -24,6 +24,13 @@ static PID_t  pid;
 
 static float setpoint = 0.0f;     /* the robot's measured balance angle */
 
+/* Driving command: written by the main loop (keyboard), read by the ISR.
+   The ramped copies are only touched inside the ISR. */
+static volatile float drive_lean_target = 0.0f;
+static volatile float drive_turn_target = 0.0f;
+static float drive_lean = 0.0f;
+static float drive_turn = 0.0f;
+
 /* Written by the ISR, read by the main loop, so they must be volatile */
 static volatile float   s_acc_angle  = 0.0f;
 static volatile float   s_gyro_angle = 0.0f;
@@ -101,6 +108,31 @@ static void arm_led(uint8_t on)
 #endif
 }
 
+/* Move value towards target by at most step, so commands ease in */
+static float ramp_towards(float value, float target, float step)
+{
+    if (value < target - step) return value + step;
+    if (value > target + step) return value - step;
+    return target;
+}
+
+/* Send the balance output to the wheels, with the turn split across them */
+static void drive_motors(float output, float turn)
+{
+#if MOTORS_ENABLED
+    Motor_SetSigned(MOTOR_RIGHT, output + turn);
+    Motor_SetSigned(MOTOR_LEFT,  output - turn);
+#else
+    (void)output; (void)turn;
+#endif
+}
+
+void Balance_SetDrive(float lean_deg, float turn_pct)
+{
+    drive_lean_target = lean_deg;
+    drive_turn_target = turn_pct;
+}
+
 void Balance_Step(void)
 {
     static uint32_t print_count  = 0;
@@ -114,7 +146,23 @@ void Balance_Step(void)
     float output = 0.0f;
     uint8_t driving = 0;
 
-#if MOTOR_TEST_MODE
+#if MOTOR_TEST_MODE == 2
+
+    /* Dead-zone measurement: no controller, no friction compensation. The
+       duty climbs one step per second, and the LED toggles each second so
+       the steps can be counted without a terminal. */
+    static uint32_t ramp_tick = 0;
+    uint32_t seconds = ramp_tick / LOOP_HZ;
+    ramp_tick++;
+
+    output = (float)seconds * MOTOR_RAMP_STEP;
+    if (output > MOTOR_RAMP_MAX) output = MOTOR_RAMP_MAX;
+
+    Motor_SetRawBoth(output);
+    driving = (uint8_t)(seconds % 2U);     /* LD6: off, on, off, on ...      */
+    (void)error;
+
+#elif MOTOR_TEST_MODE
 
     /* Hardware check: the controller is bypassed entirely. Drive both motors
        one way, then the other, regardless of what the sensors say. If the
@@ -176,19 +224,38 @@ void Balance_Step(void)
     {
         PID_Reset(&pid);
         Motor_Stop();
+
+        /* After a fall, forget the driving command, so the robot does not
+           shoot off the moment it is stood back up. */
+        drive_lean_target = 0.0f;
+        drive_turn_target = 0.0f;
+        drive_lean = 0.0f;
+        drive_turn = 0.0f;
     }
     else
     {
-        /* 2. The controller uses the filtered angle as its feedback and the
-              gyroscope rate for its derivative term. */
-        output = PID_Update(&pid, setpoint, tilt.angle, tilt.rate, DT);
+        /* 2. Ease the driving command in, then shift the balance target by
+              the lean. Forward/backward is nothing more than this offset. */
+        drive_lean = ramp_towards(drive_lean, drive_lean_target,
+                                  DRIVE_LEAN_RAMP * DT);
+        drive_turn = ramp_towards(drive_turn, drive_turn_target,
+                                  DRIVE_TURN_RAMP * DT);
+        float target = setpoint + DRIVE_DIR_SIGN * drive_lean;
 
-        /* 3. Drive both motors from the signed output */
-        Motor_SetBoth(output);
+        /* 3. The controller uses the filtered angle as its feedback and the
+              gyroscope rate for its derivative term. */
+        output = PID_Update(&pid, target, tilt.angle, tilt.rate, DT);
+
+        /* 4. Same output to both wheels keeps it upright; the turn is added
+              to one wheel and taken from the other. */
+        drive_motors(output, DRIVE_TURN_SIGN * drive_turn);
         driving = 1;
     }
 
 #endif
+
+    /* Only simple mode drives; this keeps the other modes warning-free */
+    (void)ramp_towards; (void)drive_motors; (void)drive_lean; (void)drive_turn;
 
     s_armed = driving;
     arm_led(driving);

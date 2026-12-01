@@ -74,10 +74,11 @@
    Raising Kp alone makes the robot stiff and prone to overshoot, because the
    damping no longer matches the push. Move them together.                   */
 #define PID_KD              0.57f   /* = PID_KP / 14                         */
-/* Low-pass on the rate used by the D term. 1.0 means no filtering. With Kd
-   this small the gyro noise is barely amplified, so filtering is off to
-   match the working configuration. Lower it towards 0.3 only if the wheels
-   buzz once Kd has been raised.                                             */
+/* Low-pass on the rate used by the D term. 1.0 means no filtering.
+   Filtering was tried (0.3) to reduce the small jitter, but it weakened and
+   delayed the damping, and the robot swung in big slow rocks until it fell.
+   The unfiltered rate balances well, so it stays at 1.0. A little jitter is
+   the price of strong, fast damping.                                         */
 #define PID_D_LPF_ALPHA     1.0f
 #define PID_INTEGRAL_LIMIT  6.0f    /* anti-windup clamp on the running sum  */
 #define PID_OUTPUT_LIMIT    100.0f  /* the PWM cannot exceed 100 % duty      */
@@ -90,10 +91,16 @@
    authority at extreme angles but stops the robot throwing itself across the
    bench on the first correction, which is most of what made ours violent.   */
 #define MOTOR_MAX_DUTY      100.0f
-/* Friction compensation: these motors do not turn below roughly 14 % duty,
-   so the floor is added on top of the demand rather than replacing it, which
-   keeps the response continuous through zero.                               */
-#define MOTOR_MIN_DUTY      14.0f
+/* Friction compensation: a motor does not turn at all below a certain duty,
+   its dead zone. The floor is added on top of the demand rather than
+   replacing it, which keeps the response continuous through zero.
+
+   Each motor gets its own floor, because no two motors have the same
+   friction. If one wheel starts later than the other, every small correction
+   turns the robot and the weaker side lags behind. Measure both with
+   MOTOR_TEST_MODE 2 (below) and put each motor's starting duty here.        */
+#define MOTOR_MIN_DUTY_R    14.0f   /* right motor's starting duty, percent  */
+#define MOTOR_MIN_DUTY_L    14.0f   /* left motor's starting duty, percent   */
 /* The working robot has no slew limiting at all. 200 effectively disables it,
    because every unit of slew limiting is phase lag and phase lag is what
    makes a balancing loop oscillate.                                         */
@@ -112,6 +119,17 @@
 #define MOTOR_TEST_MODE     0
 #define MOTOR_TEST_DUTY     40.0f   /* percent duty used in the test         */
 #define MOTOR_TEST_SECONDS  2U      /* seconds each way                      */
+
+/* MOTOR_TEST_MODE 2 measures each motor's dead zone, with no terminal needed.
+   Both motors are driven forward with NO friction compensation, and the duty
+   climbs by MOTOR_RAMP_STEP every second, starting from 0 %. LED LD6 changes
+   state once a second, so count the blinks (or film it on a phone):
+
+       wheel starts on the 7th second  ->  7 x 2 % = 14 %  starting duty
+
+   Hold the robot with both wheels in the air while it runs.                 */
+#define MOTOR_RAMP_STEP     2.0f    /* percent added every second            */
+#define MOTOR_RAMP_MAX      60.0f   /* stop climbing here                    */
 
 /* ===================== Arming and safety =================================
    With ARMING_ENABLED 0 the controller simply runs: the motors respond to
@@ -134,6 +152,29 @@
 /* A board LED mirrors the state, so the robot can be read from across the
    room with no terminal: lit means armed and driving.                        */
 #define ARM_LED_ENABLED     1
+
+/* ===================== Driving ===========================================
+   The robot moves while balancing. Press the blue USER button to run the
+   drive demo (forward, stop, backward, stop, left, right). With the USB
+   module plugged in and REMOTE_UART_ENABLED 1 the keyboard works too:
+
+       w  forward      s  backward      a  turn left      d  turn right
+       space or x  stop (stand still, keep balancing)
+
+   Forward and backward work by shifting the balance target a little. With
+   Ki = 0 the robot settles upright again and the leftover output becomes a
+   steady wheel speed, so a small lean gives a steady crawl, not a run-away.
+   Turning adds power to one wheel and takes the same from the other, so the
+   average, which is what keeps it upright, does not change.
+
+   Changes are ramped in gently, because a sudden jump in the target would
+   kick the P term and make the robot lurch.                                  */
+#define DRIVE_LEAN_DEG      1.5f    /* target shift for w/s; bigger = faster  */
+#define DRIVE_TURN_PCT      15.0f   /* wheel difference for a/d               */
+#define DRIVE_LEAN_RAMP     1.0f    /* deg/s: eases into motion over ~1.5 s   */
+#define DRIVE_TURN_RAMP     20.0f   /* %/s: turns start and stop gently       */
+#define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if w drives it backwards */
+#define DRIVE_TURN_SIGN     1.0f    /* flip to -1.0f if a turns it right      */
 
 /* ===================== Terminal output ===================================
    Set PRINT_ENABLED to 0 to switch all serial output off. Note that this does

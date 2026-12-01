@@ -19,6 +19,12 @@ void Balance_Init(I2C_HandleTypeDef *hi2c, SPI_HandleTypeDef *hspi,
    every DT seconds, so it contains no printing and no delays. */
 void Balance_Step(void);
 
+/* Set the driving command. lean_deg shifts the balance target to move
+   forward (+) or backward (-); turn_pct adds to one wheel and subtracts from
+   the other. Both are ramped in smoothly by the control loop. Safe to call
+   from the main loop. Passing 0, 0 stops and just balances. */
+void Balance_SetDrive(float lean_deg, float turn_pct);
+
 /* True while the controller is armed and driving the motors. It arms itself
    once the robot has been held close to upright and steady, and disarms when
    the robot falls past the cutoff. */

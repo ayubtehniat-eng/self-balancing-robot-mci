@@ -1,0 +1,200 @@
+/**
+  ******************************************************************************
+  * @file    remote.c
+  * @brief   Driving commands: the blue USER button demo, and the keyboard.
+  *
+  * Everything here runs in the main loop and only calls Balance_SetDrive().
+  * The balance loop itself stays in the timer interrupt and is untouched.
+  ******************************************************************************
+  */
+#include "remote.h"
+#include "balance.h"
+#include "config.h"
+#include "uart_print.h"
+
+/* Defaults, used when config.h does not set these. That way this file can be
+   dropped in on its own without touching config.h. */
+#ifndef REMOTE_UART_ENABLED
+#define REMOTE_UART_ENABLED 0       /* keyboard off: no USB module needed    */
+#endif
+#ifndef DEMO_MOVE_MS
+#define DEMO_MOVE_MS        2000U   /* each forward / backward leg           */
+#endif
+#ifndef DEMO_PAUSE_MS
+#define DEMO_PAUSE_MS       2000U   /* standing still between legs           */
+#endif
+#ifndef DEMO_TURN_MS
+#define DEMO_TURN_MS        1500U   /* each turn                             */
+#endif
+
+static UART_HandleTypeDef *uart = NULL;
+
+/* ----------------------------- Button demo -------------------------------- */
+
+typedef struct
+{
+    float       lean;      /* balance target shift, degrees */
+    float       turn;      /* wheel difference, percent     */
+    uint32_t    ms;        /* how long this step lasts      */
+    const char *name;
+} DemoStep_t;
+
+static const DemoStep_t demo[] =
+{
+    { +DRIVE_LEAN_DEG, 0.0f,            DEMO_MOVE_MS,  "forward"  },
+    { 0.0f,            0.0f,            DEMO_PAUSE_MS, "stop"     },
+    { -DRIVE_LEAN_DEG, 0.0f,            DEMO_MOVE_MS,  "backward" },
+    { 0.0f,            0.0f,            DEMO_PAUSE_MS, "stop"     },
+    { 0.0f,            +DRIVE_TURN_PCT, DEMO_TURN_MS,  "left"     },
+    { 0.0f,            -DRIVE_TURN_PCT, DEMO_TURN_MS,  "right"    },
+};
+#define DEMO_STEPS  (sizeof(demo) / sizeof(demo[0]))
+
+static uint8_t  demo_running = 0;
+static uint32_t demo_index   = 0;
+static uint32_t demo_start   = 0;     /* HAL_GetTick() when the step began */
+
+static void demo_led(uint8_t on)
+{
+    /* LD3 (red) is lit while the routine runs, so a press is easy to see */
+    HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+static void demo_stop(const char *why)
+{
+    demo_running = 0;
+    Balance_SetDrive(0.0f, 0.0f);
+    demo_led(0);
+    uprintf("Demo %s\r\n", why);
+}
+
+static void demo_begin_step(void)
+{
+    demo_start = HAL_GetTick();
+    Balance_SetDrive(demo[demo_index].lean, demo[demo_index].turn);
+    uprintf("> %s\r\n", demo[demo_index].name);
+}
+
+/* True once per press. The button reads 1 while held; a press only counts
+   after it has been released for a while, which also ignores contact bounce. */
+static uint8_t button_pressed(void)
+{
+    static uint8_t  was_down = 0;
+    static uint32_t last_change = 0;
+
+    uint8_t down = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET);
+    uint32_t now = HAL_GetTick();
+
+    if (down != was_down && (now - last_change) > 50U)
+    {
+        was_down = down;
+        last_change = now;
+        return down;           /* report the press, not the release */
+    }
+    return 0;
+}
+
+static void demo_poll(void)
+{
+    if (button_pressed())
+    {
+        if (demo_running)
+        {
+            demo_stop("stopped by button");
+        }
+        else
+        {
+            demo_running = 1;
+            demo_index = 0;
+            demo_led(1);
+            uprintf("Demo start\r\n");
+            demo_begin_step();
+        }
+    }
+
+    if (!demo_running)
+    {
+        return;
+    }
+
+    /* If the robot has fallen, abandon the routine, so it does not drive off
+       the moment it is stood back up. */
+    if (!Balance_IsArmed())
+    {
+        demo_stop("stopped: robot fell");
+        return;
+    }
+
+    if (HAL_GetTick() - demo_start >= demo[demo_index].ms)
+    {
+        demo_index++;
+        if (demo_index >= DEMO_STEPS)
+        {
+            demo_stop("finished");
+        }
+        else
+        {
+            demo_begin_step();
+        }
+    }
+}
+
+/* ------------------------------- Keyboard --------------------------------- */
+
+static void keyboard_poll(void)
+{
+#if REMOTE_UART_ENABLED
+    if (uart == NULL)
+    {
+        return;
+    }
+
+    /* If bytes arrived faster than we read them, the UART sets an overrun
+       flag and stops receiving until it is cleared. */
+    if (__HAL_UART_GET_FLAG(uart, UART_FLAG_ORE))
+    {
+        __HAL_UART_CLEAR_OREFLAG(uart);
+    }
+
+    if (!__HAL_UART_GET_FLAG(uart, UART_FLAG_RXNE))
+    {
+        return;
+    }
+
+    char key = (char)(uart->Instance->RDR & 0xFFU);
+
+    switch (key)
+    {
+        case 'w': case 'W':
+            Balance_SetDrive(+DRIVE_LEAN_DEG, 0.0f);  uprintf("> forward\r\n");  break;
+        case 's': case 'S':
+            Balance_SetDrive(-DRIVE_LEAN_DEG, 0.0f);  uprintf("> backward\r\n"); break;
+        case 'a': case 'A':
+            Balance_SetDrive(0.0f, +DRIVE_TURN_PCT);  uprintf("> left\r\n");     break;
+        case 'd': case 'D':
+            Balance_SetDrive(0.0f, -DRIVE_TURN_PCT);  uprintf("> right\r\n");    break;
+        case ' ': case 'x': case 'X':
+            Balance_SetDrive(0.0f, 0.0f);             uprintf("> stop\r\n");     break;
+        default:
+            break;    /* any other key is ignored */
+    }
+#endif
+}
+
+/* -------------------------------- Public ---------------------------------- */
+
+void Remote_Init(UART_HandleTypeDef *huart)
+{
+    uart = huart;
+    demo_led(0);
+    uprintf("Press the blue USER button to run the drive demo\r\n");
+#if REMOTE_UART_ENABLED
+    uprintf("Keys: w fwd, s back, a left, d right, space stop\r\n");
+#endif
+}
+
+void Remote_Poll(void)
+{
+    demo_poll();
+    keyboard_poll();
+}

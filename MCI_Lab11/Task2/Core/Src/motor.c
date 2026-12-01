@@ -81,13 +81,14 @@ void Motor_SetSigned(Motor_t motor, float percent)
     /* Friction compensation. A geared motor will not turn at all below a few
        percent duty, so small corrections would be lost entirely. Adding the
        floor on top of the demand, rather than replacing it, keeps the
-       response continuous through zero: without that the output would jump
-       from nothing straight to the floor value and the robot would buzz
-       between the two. Set MOTOR_MIN_DUTY to 0 to disable. */
-    if (magnitude > 0.1f && MOTOR_MIN_DUTY > 0.0f)
+       response continuous through zero. Each motor has its own floor, so a
+       stiffer motor gets more help and both wheels start together. */
+    const float min_duty = (motor == MOTOR_RIGHT) ? MOTOR_MIN_DUTY_R
+                                                  : MOTOR_MIN_DUTY_L;
+    if (magnitude > 0.1f && min_duty > 0.0f)
     {
-        magnitude = MOTOR_MIN_DUTY
-                    + magnitude * (MOTOR_MAX_DUTY - MOTOR_MIN_DUTY) / MOTOR_MAX_DUTY;
+        magnitude = min_duty
+                    + magnitude * (MOTOR_MAX_DUTY - min_duty) / MOTOR_MAX_DUTY;
     }
 
     if (magnitude < 0.1f)
@@ -128,4 +129,21 @@ void Motor_Stop(void)
     set_duty(MOTOR_LEFT,  0.0f);
     set_direction(MOTOR_RIGHT, GPIO_PIN_RESET, GPIO_PIN_RESET);
     set_direction(MOTOR_LEFT,  GPIO_PIN_RESET, GPIO_PIN_RESET);
+}
+
+void Motor_SetRawBoth(float percent)
+{
+#if MOTORS_ENABLED
+    float r = percent * MOTOR_R_SIGN;
+    float l = percent * MOTOR_L_SIGN;
+
+    set_direction(MOTOR_RIGHT, r >= 0.0f ? GPIO_PIN_SET : GPIO_PIN_RESET,
+                               r >= 0.0f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    set_direction(MOTOR_LEFT,  l >= 0.0f ? GPIO_PIN_SET : GPIO_PIN_RESET,
+                               l >= 0.0f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    set_duty(MOTOR_RIGHT, fabsf(r));
+    set_duty(MOTOR_LEFT,  fabsf(l));
+#else
+    (void)percent;
+#endif
 }

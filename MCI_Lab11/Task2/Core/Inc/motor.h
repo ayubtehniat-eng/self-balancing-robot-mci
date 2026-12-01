@@ -33,4 +33,8 @@ void Motor_SetBoth(float percent);
 /* Cut both motors immediately and clear the slew-rate memory */
 void Motor_Stop(void);
 
+/* Drive both motors forward at exactly this duty, with no friction
+   compensation. Only for measuring the dead zone (MOTOR_TEST_MODE 2). */
+void Motor_SetRawBoth(float percent);
+
 #endif /* MOTOR_H */
