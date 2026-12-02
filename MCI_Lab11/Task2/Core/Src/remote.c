@@ -11,11 +11,15 @@
 #include "balance.h"
 #include "config.h"
 #include "uart_print.h"
+#include "motor.h"
 
 /* Defaults, used when config.h does not set these. That way this file can be
    dropped in on its own without touching config.h. */
 #ifndef REMOTE_UART_ENABLED
 #define REMOTE_UART_ENABLED 0       /* keyboard off: no USB module needed    */
+#endif
+#ifndef DRIVE_ENABLED
+#define DRIVE_ENABLED       1
 #endif
 #ifndef DEMO_MOVE_MS
 #define DEMO_MOVE_MS        2000U   /* each forward / backward leg           */
@@ -39,6 +43,8 @@ typedef struct
     const char *name;
 } DemoStep_t;
 
+/* Motion test: one press = forward, stop, backward, stop, then it just
+   keeps balancing. */
 static const DemoStep_t demo[] =
 {
     { +DRIVE_LEAN_DEG, 0.0f, DEMO_MOVE_MS,  "forward"  },
@@ -197,6 +203,47 @@ static void keyboard_poll(void)
 
     char key = (char)(uart->Instance->RDR & 0xFFU);
 
+    float sp = Balance_GetSetpoint();
+    float kp = Balance_GetKp();
+    float kd = Balance_GetKd();
+
+    switch (key)
+    {
+        /* ---- live PWM frequency: 1..6 ---- */
+        case '1': Motor_SetPwmPrescaler(47); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        case '2': Motor_SetPwmPrescaler(23); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        case '3': Motor_SetPwmPrescaler(9);  uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        case '4': Motor_SetPwmPrescaler(4);  uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        case '5': Motor_SetPwmPrescaler(2);  uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        case '6': Motor_SetPwmPrescaler(1);  uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
+        /* ---- live tuning ---- */
+        case ']': Balance_SetSetpoint(sp + 0.1f); break;
+        case '[': Balance_SetSetpoint(sp - 0.1f); break;
+        case '}': Balance_SetSetpoint(sp + 0.5f); break;
+        case '{': Balance_SetSetpoint(sp - 0.5f); break;
+        case 'h': Balance_SetSetpoint(Balance_GetAngle()); break;
+        case 'b': Balance_SetSetpoint(Balance_GetBal());   break;
+        case 'P': Balance_SetGains(kp + 0.5f,  kd);         break;
+        case 'p': Balance_SetGains(kp - 0.5f,  kd);         break;
+        case 'D': Balance_SetGains(kp, kd + 0.02f);         break;
+        case 'd': Balance_SetGains(kp, kd - 0.02f);         break;
+        case '?':
+            uprintf("# paste into config.h:\r\n");
+            uprintf("#define SETPOINT_FIXED_DEG  %.2ff\r\n", Balance_GetSetpoint());
+            uprintf("#define PID_KP              %.2ff\r\n", Balance_GetKp());
+            uprintf("#define PID_KD              %.3ff\r\n", Balance_GetKd());
+            return;
+        default: break;
+    }
+    if (key == ']' || key == '[' || key == '}' || key == '{' || key == 'h' ||
+        key == 'b' || key == 'P' || key == 'p' || key == 'D' || key == 'd')
+    {
+        uprintf("> sp=%.2f kp=%.2f kd=%.3f\r\n",
+                Balance_GetSetpoint(), Balance_GetKp(), Balance_GetKd());
+        return;
+    }
+
+#if DRIVE_ENABLED
     switch (key)
     {
 #if SPEED_LOOP
@@ -212,7 +259,7 @@ static void keyboard_poll(void)
 #endif
         case 'a': case 'A':
             Balance_SetDrive(0.0f, +DRIVE_TURN_PCT);  uprintf("> left\r\n");     break;
-        case 'd': case 'D':
+        case 'r': case 'R':
             Balance_SetDrive(0.0f, -DRIVE_TURN_PCT);  uprintf("> right\r\n");    break;
         case ' ': case 'x': case 'X':
             Balance_SetDrive(0.0f, 0.0f);
@@ -220,7 +267,8 @@ static void keyboard_poll(void)
         default:
             break;    /* any other key is ignored */
     }
-#endif
+#endif /* DRIVE_ENABLED */
+#endif /* REMOTE_UART_ENABLED */
 }
 
 /* -------------------------------- Public ---------------------------------- */
@@ -229,18 +277,24 @@ void Remote_Init(UART_HandleTypeDef *huart)
 {
     uart = huart;
     demo_led(0);
-#if SPEED_LOOP
+#if !DRIVE_ENABLED
+    uprintf("Balancing only. Keys: ] [ } { setpoint, h hold-angle, b bal, P p Kp, D d Kd, ? print\r\n");
+#elif SPEED_LOOP
     uprintf("Blue button: drive forward. Press again: stop.\r\n");
 #else
-    uprintf("Press the blue USER button to run the drive demo\r\n");
+    uprintf("Blue USER button: forward %u ms, stop, backward %u ms, stop\r\n", (unsigned)DEMO_MOVE_MS, (unsigned)DEMO_MOVE_MS);
 #endif
-#if REMOTE_UART_ENABLED
-    uprintf("Keys: w fwd, s back, a left, d right, space stop\r\n");
+#if REMOTE_UART_ENABLED && DRIVE_ENABLED
+    uprintf("Keys: w fwd, s back, a left, r right, space stop\r\n");
 #endif
 }
 
 void Remote_Poll(void)
 {
+#if DRIVE_ENABLED
     demo_poll();
+#else
+    (void)demo_poll;
+#endif
     keyboard_poll();
 }

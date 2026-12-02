@@ -37,4 +37,8 @@ void Motor_Stop(void);
    compensation. Only for measuring the dead zone (MOTOR_TEST_MODE 2). */
 void Motor_SetRawBoth(float percent);
 
+/* Live PWM frequency change (keeps the 1000-step period) and readback */
+void     Motor_SetPwmPrescaler(uint32_t psc);
+uint32_t Motor_PwmHz(void);
+
 #endif /* MOTOR_H */

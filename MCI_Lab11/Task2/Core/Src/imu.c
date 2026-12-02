@@ -185,6 +185,13 @@ void IMU_Calibrate(IMU_t *imu)
         HAL_Delay(CAL_DELAY_MS);
     }
 
+#if USE_FIXED_GYRO_BIAS
+    /* Offsets measured on this robot (the same on every good start-up), so
+       it does not matter if the robot moves while it powers on. */
+    imu->gyro_bias[0] = GYRO_BIAS_X;
+    imu->gyro_bias[1] = GYRO_BIAS_Y;
+    imu->gyro_bias[2] = GYRO_BIAS_Z;
+#else
     /* Held still, every gyro axis should read zero, so its whole average is
        error. This works in any position, because rotation is zero whichever
        way the robot is lying. */
@@ -192,6 +199,7 @@ void IMU_Calibrate(IMU_t *imu)
     {
         imu->gyro_bias[i] = gyro_sum[i] / CAL_SAMPLES;
     }
+#endif
 
 #if CAL_ACCEL
     /* Zeroing the accelerometer assumes the robot is held exactly upright,

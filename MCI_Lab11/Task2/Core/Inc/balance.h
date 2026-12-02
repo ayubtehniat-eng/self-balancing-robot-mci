@@ -42,4 +42,13 @@ uint8_t Balance_PrintDue(void);
 /* Send the latest values to the terminal. Called from the main loop only. */
 void Balance_Print(void);
 
+/* Live tuning from the keyboard. Safe to call from the main loop. */
+void  Balance_SetSetpoint(float deg);
+float Balance_GetSetpoint(void);
+float Balance_GetAngle(void);     /* filtered angle right now            */
+float Balance_GetBal(void);       /* average angle while balancing       */
+float Balance_GetKp(void);
+float Balance_GetKd(void);
+void  Balance_SetGains(float kp, float kd);
+
 #endif /* BALANCE_H */

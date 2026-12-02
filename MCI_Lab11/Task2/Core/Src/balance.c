@@ -16,13 +16,14 @@
 #include "pid.h"
 #include "motor.h"
 #include "uart_print.h"
+#include "qtr.h"
 #include <math.h>
 
 static IMU_t  imu;
 static Tilt_t tilt;
 static PID_t  pid;
 
-static float setpoint = 0.0f;     /* the robot's measured balance angle */
+static volatile float setpoint = 0.0f;  /* balance angle; keys can change it live */
 
 /* Driving command: written by the main loop (keyboard), read by the ISR.
    The ramped copies are only touched inside the ISR. */
@@ -91,7 +92,7 @@ void Balance_Init(I2C_HandleTypeDef *hi2c, SPI_HandleTypeDef *hspi,
         uprintf("Sensor ID check failed\r\n");
     }
 
-    uprintf("Calibrating: hold the robot still and upright...\r\n");
+    uprintf("Calibrating gyro: keep the robot STILL (lying down is fine)...\r\n");
     IMU_Calibrate(&imu);
 
     IMU_Read(&imu);
@@ -110,6 +111,10 @@ void Balance_Init(I2C_HandleTypeDef *hi2c, SPI_HandleTypeDef *hspi,
 #endif
     s_bal = setpoint;
 
+#if QTR_ENABLED
+    Qtr_Init();
+    uprintf("QTR-8A on ADC3: PB1 PB0 PB13 PD10 PD11 PD12 PD13 PD14\r\n");
+#endif
     PID_Init(&pid, PID_KP, PID_KI, PID_KD);
     Motor_Init(htim_right, htim_left);
 
@@ -140,6 +145,12 @@ static float ramp_towards(float value, float target, float step)
 /* Send the balance output to the wheels, with the turn split across them */
 static void drive_motors(float output, float turn)
 {
+    /* Motor deadband: tiny corrections are not sent to the motors, so they
+       do not buzz back and forth around zero. Larger ones pass unchanged. */
+    if (fabsf(output) < MOTOR_DEADBAND_PCT && fabsf(turn) < 0.1f)
+    {
+        output = 0.0f;
+    }
 #if MOTORS_ENABLED
     Motor_SetSigned(MOTOR_RIGHT, output + turn);
     Motor_SetSigned(MOTOR_LEFT,  output - turn);
@@ -157,6 +168,21 @@ void Balance_SetDrive(float lean_deg, float turn_pct)
 void Balance_SetSpeed(float speed_pct)
 {
     speed_target = speed_pct;
+}
+
+/* ---------------- Live tuning (called from the main loop) ---------------- */
+void Balance_SetSetpoint(float deg)   { setpoint = deg; }
+float Balance_GetSetpoint(void)       { return setpoint; }
+float Balance_GetAngle(void)          { return s_angle; }
+float Balance_GetBal(void)            { return s_bal; }
+float Balance_GetKp(void)             { return pid.kp; }
+float Balance_GetKd(void)             { return pid.kd; }
+void  Balance_SetGains(float kp, float kd)
+{
+    if (kp < 0.0f) kp = 0.0f;
+    if (kd < 0.0f) kd = 0.0f;
+    pid.kp = kp;
+    pid.kd = kd;
 }
 
 /* Clear the speed loop, e.g. after a fall, so it restarts from rest */
@@ -191,7 +217,17 @@ static float speed_loop_step(void)
     if (speed_int >  int_max) speed_int =  int_max;
     if (speed_int < -int_max) speed_int = -int_max;
 
-    float lean = SPEED_KP * err + SPEED_KI * speed_int;
+    /* Feedforward: the balance loop settles at an average output of
+       PID_KP x lean, so the lean that gives the target speed is known in
+       advance. Starting from it means the robot moves straight away, the
+       same way the plain lean demo did; the PI part below then only has to
+       correct what is left (drift, friction, a slightly-off hold). */
+    float feedforward = speed_ramped / PID_KP;
+
+    /* SPEED_SIGN -1: measured on the robot, a held lean makes it keep
+       accelerating towards the lean, so braking needs a lean AGAINST the
+       motion. With +1 the loop leaned into the motion and ran away. */
+    float lean = SPEED_SIGN * (feedforward + SPEED_KP * err + SPEED_KI * speed_int);
     if (lean >  SPEED_LEAN_MAX) lean =  SPEED_LEAN_MAX;
     if (lean < -SPEED_LEAN_MAX) lean = -SPEED_LEAN_MAX;
     return lean;
@@ -314,8 +350,40 @@ void Balance_Step(void)
 
         /* 3. The controller uses the filtered angle as its feedback and the
               gyroscope rate for its derivative term. */
-        output = PID_Update(&pid, target, tilt.angle, tilt.rate, DT);
+        /* Soft deadband on the angle error: the first ANGLE_DEADBAND_DEG of
+           error is ignored by the P term, so tiny wobbles around the setpoint
+           do not make the motors twitch. It is continuous (no jump at the
+           edge), and the D term still sees the full gyro rate, so real
+           movement is still damped. */
+        float e  = tilt.angle - target;
+        float eb = 0.0f;
+        if (e >  ANGLE_DEADBAND_DEG) eb = e - ANGLE_DEADBAND_DEG;
+        if (e < -ANGLE_DEADBAND_DEG) eb = e + ANGLE_DEADBAND_DEG;
+        output = PID_Update(&pid, target, target + eb, tilt.rate, DT);
         last_output = output;
+
+#if SETPOINT_AUTOTRIM
+        /* Self-adjusting setpoint. Measured on this robot: when the setpoint
+           is off, the motors push one way on average (-4.5 % at -4.9 deg,
+           +4.1 % at -4.4 deg). So the average push says which way to move
+           the setpoint, and by how much: nudge it slowly until the average
+           push is zero. Only while upright and not at full power, so a fall
+           or a hand catching it does not teach it the wrong thing. */
+        {
+            static float push_avg = 0.0f;
+            push_avg += (output - push_avg) * (DT / TRIM_AVG_S);
+            if (fabsf(tilt.angle - setpoint) < TRIM_MAX_ERR_DEG &&
+                fabsf(output) < 95.0f &&
+                drive_lean_target == 0.0f && drive_lean == 0.0f &&
+                drive_turn_target == 0.0f && drive_turn == 0.0f)
+            {
+                float sp = setpoint - TRIM_RATE * push_avg * DT;
+                if (sp > SETPOINT_FIXED_DEG + TRIM_LIMIT_DEG) sp = SETPOINT_FIXED_DEG + TRIM_LIMIT_DEG;
+                if (sp < SETPOINT_FIXED_DEG - TRIM_LIMIT_DEG) sp = SETPOINT_FIXED_DEG - TRIM_LIMIT_DEG;
+                setpoint = sp;
+            }
+        }
+#endif
 
         /* 4. Same output to both wheels keeps it upright; the turn is added
               to one wheel and taken from the other. */
@@ -412,9 +480,21 @@ void Balance_Print(void)
     uprintf("%.2f,%.2f,%.2f,%.2f,%u\r\n",
             acc_angle, gyro_angle, angle, output, (unsigned)armed);
 #else
-    uprintf("acc=%7.2f gyro=%7.2f filt=%7.2f rate=%7.1f | PID=%7.2f%% %s bal=%6.2f spd=%6.1f lean=%5.2f\r\n",
-            acc_angle, gyro_angle, angle, rate, output,
-            armed ? "ARMED" : "waiting: stand it up", bal, speed, lean);
+    uprintf("acc=%.2f gyro=%.2f filt=%.2f rate=%.1f pid=%.1f arm=%u bal=%.2f sp=%.2f kp=%.2f kd=%.3f hz=%lu\r\n",
+            acc_angle, gyro_angle, angle, rate, output, (unsigned)armed,
+            bal, setpoint, pid.kp, pid.kd, (unsigned long)Motor_PwmHz());
+    (void)speed; (void)lean;
+#if QTR_ENABLED
+    static uint8_t qtr_div = 0;
+    if (++qtr_div >= 2)
+    {
+        qtr_div = 0;
+        uint16_t q[QTR_COUNT];
+        Qtr_ReadAll(q);
+        uprintf("q1=%u q2=%u q3=%u q4=%u q5=%u q6=%u q7=%u q8=%u\r\n",
+                q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+    }
+#endif
 #endif
 #endif
 }

@@ -96,4 +96,5 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/motor.c
     Core/Src/balance.c
     Core/Src/remote.c
+    Core/Src/qtr.c
 )

@@ -21,7 +21,7 @@ void UartPrint_Init(UART_HandleTypeDef *huart)
 
 void uprintf(const char *fmt, ...)
 {
-    char buffer[120];
+    char buffer[200];
     va_list args;
 
     if (print_uart == NULL)

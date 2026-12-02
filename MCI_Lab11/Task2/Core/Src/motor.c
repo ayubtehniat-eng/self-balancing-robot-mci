@@ -14,6 +14,8 @@ static TIM_HandleTypeDef *tim_left  = NULL;
 /* The last commanded value for each motor, used by the slew-rate limiter */
 static float last_cmd[2] = { 0.0f, 0.0f };
 
+void Motor_SetPwmPrescaler(uint32_t psc);
+
 /* Each motor has two direction pins. The pair selects which way it turns:
    HIGH/LOW one way, LOW/HIGH the other, LOW/LOW stopped.                   */
 static void set_direction(Motor_t motor, GPIO_PinState in1, GPIO_PinState in2)
@@ -53,6 +55,11 @@ void Motor_Init(TIM_HandleTypeDef *htim_right, TIM_HandleTypeDef *htim_left)
 {
     tim_right = htim_right;
     tim_left  = htim_left;
+
+    /* PWM frequency from config.h (main.c's CubeMX setup gives 1 kHz) */
+    Motor_SetPwmPrescaler(MOTOR_PWM_PRESCALER);
+    tim_right->Instance->EGR = TIM_EGR_UG;      /* load it now */
+    tim_left->Instance->EGR  = TIM_EGR_UG;
 
     HAL_TIM_PWM_Start(tim_right, TIM_CHANNEL_1);
     HAL_TIM_PWM_Start(tim_left,  TIM_CHANNEL_1);
@@ -146,4 +153,21 @@ void Motor_SetRawBoth(float percent)
 #else
     (void)percent;
 #endif
+}
+
+/* Change the PWM frequency live, keeping the 1000-step period (so duty
+   values mean the same). Timer clock is 48 MHz:
+   f = 48 MHz / (psc + 1) / 1000. Takes effect at the next PWM period. */
+void Motor_SetPwmPrescaler(uint32_t psc)
+{
+    if (tim_right) __HAL_TIM_SET_PRESCALER(tim_right, psc);
+    if (tim_left)  __HAL_TIM_SET_PRESCALER(tim_left,  psc);
+}
+
+uint32_t Motor_PwmHz(void)
+{
+    if (tim_right == NULL) return 0;
+    uint32_t psc = tim_right->Instance->PSC;
+    uint32_t arr = tim_right->Instance->ARR;
+    return 48000000UL / ((psc + 1U) * (arr + 1U));
 }

@@ -47,11 +47,52 @@ void Tilt_Update(Tilt_t *tilt, const IMU_t *imu, float dt)
     tilt->acc_angle   = Tilt_AccAngle(imu);
     tilt->gyro_angle += tilt->rate * dt;      /* kept only for comparison */
 
-    /* angle = 0.98 * (angle + rate * dt) + 0.02 * acc_angle
-       The 0.98 share follows the gyroscope, so the estimate is smooth and
-       reacts at once. The 0.02 share pulls gently towards the accelerometer,
-       which cancels the gyroscope's drift with a time constant of
-       alpha * dt / (1 - alpha), about half a second here. */
-    tilt->angle = FILTER_ALPHA * (tilt->angle + tilt->rate * dt)
-                  + (1.0f - FILTER_ALPHA) * tilt->acc_angle;
+    /* Gyro prediction first: where the angle is now if only the gyro is
+       trusted. */
+    float predicted = tilt->angle + tilt->rate * dt;
+
+    /* Reject shaken accelerometer readings. When the motors run, vibration
+       and wheel jolts add their own acceleration on top of gravity, and the
+       angle from it can swing by tens of degrees (up to +/-170 was measured
+       on the floor). A reading is skipped for this step (gyro only) when the
+       total acceleration is far from 1 g, because then it is not measuring
+       gravity alone.
+
+       Only the size of the acceleration is checked, never how far the reading
+       is from the current estimate: that check let the estimate lock onto a
+       wrong angle after a fall (it kept rejecting the correct readings), and
+       the motors kept driving with the robot on its back. */
+    float ax = imu->acc_g[0], ay = imu->acc_g[1], az = imu->acc_g[2];
+    float g  = sqrtf(ax * ax + ay * ay + az * az);
+
+    if (fabsf(g - 1.0f) > ACC_G_TOL)
+    {
+        tilt->angle = predicted;                 /* gyro only this step */
+    }
+    else
+    {
+        /* angle = 0.98 * (angle + rate * dt) + 0.02 * acc_angle
+           The gyro share keeps it smooth and instant; the small accelerometer
+           share cancels the gyro's drift over about half a second. */
+        tilt->angle = FILTER_ALPHA * predicted
+                      + (1.0f - FILTER_ALPHA) * tilt->acc_angle;
+    }
+
+    /* Safety re-sync: if the robot is nearly still but the estimate and the
+       accelerometer disagree by a lot for 0.3 s, the estimate is wrong (the
+       gyro saturated in a fall, say). Jump straight to the accelerometer. */
+    static uint16_t disagree = 0;
+    if (fabsf(tilt->rate) < ACC_RESYNC_RATE &&
+        fabsf(tilt->acc_angle - tilt->angle) > ACC_RESYNC_DEG)
+    {
+        if (++disagree >= ACC_RESYNC_LOOPS)
+        {
+            tilt->angle = tilt->acc_angle;
+            disagree = 0;
+        }
+    }
+    else
+    {
+        disagree = 0;
+    }
 }

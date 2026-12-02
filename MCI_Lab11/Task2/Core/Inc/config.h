@@ -18,8 +18,13 @@
 #define PRINT_EVERY         5U      /* print every 5th loop -> 20 Hz         */
 
 /* ===================== Complementary filter ============================== */
-#define FILTER_ALPHA        0.98f   /* weight given to the gyroscope         */
+#define FILTER_ALPHA        0.98f   /* gyro weight. 0.99 tested: sway doubled */
 #define RAD_TO_DEG          57.2958f
+/* Accelerometer rejection (tilt.c): skip readings shaken by the motors */
+#define ACC_G_TOL           0.25f   /* use only if |acc| is 0.75 .. 1.25 g     */
+#define ACC_RESYNC_DEG      20.0f   /* estimate this far off the accel ...    */
+#define ACC_RESYNC_RATE     30.0f   /* ... while turning slower than this ... */
+#define ACC_RESYNC_LOOPS    30U     /* ... for 0.3 s: jump to the accel angle */
 
 /* ===================== Sensor axes =======================================
    The board was calibrated in Task 1 lying flat with its face UP. For Task 2
@@ -50,6 +55,12 @@
 /* ===================== Start-up calibration ==============================
    Sensor offsets are measured by averaging while the robot is held still,
    then the balance angle is measured the same way.                          */
+/* Fixed gyro offsets: the average of today's good start-ups. With this on,
+   the robot can be moved or held while it powers on. */
+#define USE_FIXED_GYRO_BIAS 1
+#define GYRO_BIAS_X         0.15f
+#define GYRO_BIAS_Y        -0.17f
+#define GYRO_BIAS_Z        -0.63f
 #define CAL_SAMPLES         200
 #define CAL_DELAY_MS        5U
 #define SETPOINT_SETTLE     100     /* 1 s for the filter to converge first  */
@@ -73,9 +84,16 @@
    which is its true balance point. In the original mode it also shows how
    far off the start-up hold was: bal= well away from the Setpoint printed at
    start-up means the hold was off and the robot will drift.               */
-#define CAL_ACCEL           1       /* 1 = zero accel at start-up (as before)*/
-#define USE_FIXED_SETPOINT  0       /* 1 = use SETPOINT_FIXED_DEG below      */
-#define SETPOINT_FIXED_DEG  0.0f    /* the bal= value from step 2            */
+#define CAL_ACCEL           0       /* 0 = absolute angle, needed for a fixed setpoint */
+#define USE_FIXED_SETPOINT  1       /* 1 = use SETPOINT_FIXED_DEG below      */
+#define SETPOINT_FIXED_DEG  -4.3f   /* tuned live by user 2026-12-02 */
+/* Self-adjusting setpoint (balance.c): moves the setpoint until the average
+   motor push is zero. Starts from SETPOINT_FIXED_DEG every power-on. */
+#define SETPOINT_AUTOTRIM   0
+#define TRIM_AVG_S          2.0f    /* seconds of averaging of the push        */
+#define TRIM_RATE           0.02f   /* deg/s per % of average push (5 % -> 0.1 deg/s) */
+#define TRIM_LIMIT_DEG      3.0f    /* never more than this from the fixed value */
+#define TRIM_MAX_ERR_DEG    8.0f    /* only learn while within this of upright */
 #define BAL_AVG_SECONDS     5.0f    /* how many seconds bal= averages over   */
 
 
@@ -88,21 +106,22 @@
    here:  Kp 14 -> 2.15,  Kd 1.0 -> 0.154,  I limit 40 -> 6.2.
    Expressed as behaviour, Kp reaches full output at about 46 degrees of lean
    rather than 12, which is far gentler than it first looks.                 */
-#define PID_KP              8.0f    /* full output at about 12 deg of lean   */
-#define PID_KI              0.0f    /* angle loop is PD; the I lives in the speed loop below */
+#define PID_KP              15.0f   /* user choice; Kp 12 swayed more on the floor */
+#define PID_KI              0.0f    /* 0: Ki 0.1 built up into slow sway       */
 /* Keep Kd in proportion to Kp. The working robot's own note says to hold
-   KD = KP / 14, and that ratio is unit-free so it carries straight across:
+   KD = KP / 14, and that ratio is unit-freƒe so it carries straight across:
       Kp  6 -> Kd 0.43      Kp 10 -> Kd 0.71
       Kp  8 -> Kd 0.57      Kp 12 -> Kd 0.86
    Raising Kp alone makes the robot stiff and prone to overshoot, because the
    damping no longer matches the push. Move them together.                   */
-#define PID_KD              0.57f   /* = PID_KP / 14                         */
+#define PID_KD              0.17f   /* user choice */
 /* Low-pass on the rate used by the D term. 1.0 means no filtering.
    Filtering was tried (0.3) to reduce the small jitter, but it weakened and
    delayed the damping, and the robot swung in big slow rocks until it fell.
    The unfiltered rate balances well, so it stays at 1.0. A little jitter is
    the price of strong, fast damping.                                         */
-#define PID_D_LPF_ALPHA     1.0f
+#define PID_D_LPF_ALPHA     0.6f    /* 0.45 tested: sway doubled, so 0.6 stays */
+#define ANGLE_DEADBAND_DEG  0.0f    /* 0.5 tested: sway grew to +/-3.4 deg, so off */
 #define PID_INTEGRAL_LIMIT  6.0f    /* anti-windup clamp on the running sum  */
 #define PID_OUTPUT_LIMIT    100.0f  /* the PWM cannot exceed 100 % duty      */
 #define PID_I_DEADBAND      1.0f    /* within this error, bleed the sum away */
@@ -113,7 +132,12 @@
 /* The working robot never drives past 65 % duty. Capping it costs a little
    authority at extreme angles but stops the robot throwing itself across the
    bench on the first correction, which is most of what made ours violent.   */
-#define MOTOR_MAX_DUTY      100.0f
+/* PWM frequency = 48 MHz / (prescaler + 1) / 1000.
+   Swept on the robot 2026-12-02 (angle sd / PID sd):
+     1 kHz 1.07/18.7   2 kHz 1.25/20.0   4.8 kHz 1.15/18.9
+     9.6 kHz 0.87/15.4 (best)   16 kHz fell   24 kHz fell              */
+#define MOTOR_PWM_PRESCALER 4U      /* 9.6 kHz */
+#define MOTOR_MAX_DUTY      70.0f   /* 100 tested: supply went into CC, voltage sagged */
 /* Friction compensation: a motor does not turn at all below a certain duty,
    its dead zone. The floor is added on top of the demand rather than
    replacing it, which keeps the response continuous through zero.
@@ -122,11 +146,12 @@
    friction. If one wheel starts later than the other, every small correction
    turns the robot and the weaker side lags behind. Measure both with
    MOTOR_TEST_MODE 2 (below) and put each motor's starting duty here.        */
-#define MOTOR_MIN_DUTY_R    14.0f   /* right motor's starting duty, percent  */
-#define MOTOR_MIN_DUTY_L    14.0f   /* left motor's starting duty, percent   */
+#define MOTOR_MIN_DUTY_R    3.5f    /* user: wheels start at ~3-4 % */
+#define MOTOR_MIN_DUTY_L    3.5f    /* user: wheels start at ~3-4 % */
 /* The working robot has no slew limiting at all. 200 effectively disables it,
    because every unit of slew limiting is phase lag and phase lag is what
    makes a balancing loop oscillate.                                         */
+#define MOTOR_DEADBAND_PCT  0.0f    /* 5 tested: sway +/-4.6 deg, 19 max-outs, so off */
 #define MOTOR_SLEW_PER_STEP 200.0f
 #define MOTOR_R_SIGN        1.0f    /* flip to -1.0f if a wheel runs backwards */
 #define MOTOR_L_SIGN        1.0f
@@ -170,7 +195,7 @@
 #define ARM_ANGLE_DEG       10.0f
 #define ARM_RATE_DPS        40.0f
 #define ARM_HOLD_MS         400U
-#define TILT_CUTOFF_DEG     55.0f
+#define TILT_CUTOFF_DEG     35.0f   /* stop motors early in a fall: less surge */
 
 /* A board LED mirrors the state, so the robot can be read from across the
    room with no terminal: lit means armed and driving.                        */
@@ -192,7 +217,16 @@
 
    Changes are ramped in gently, because a sudden jump in the target would
    kick the P term and make the robot lurch.                                  */
-#define DRIVE_LEAN_DEG      2.0f    /* target shift; bigger = faster          */
+/* Balancing only: blue button and w/s/a/d driving are switched off.
+   The keyboard is used for live tuning instead (see remote.c):
+     ] [  setpoint +-0.1     } {  setpoint +-0.5
+     h    setpoint = angle now     b  setpoint = bal= (average while balancing)
+     P p  Kp +-0.5           D d  Kd +-0.02
+     ?    print values to paste back into this file                         */
+#define DRIVE_ENABLED       1       /* blue button demo + w/s/a/r keys */
+#define REMOTE_UART_ENABLED 1
+
+#define DRIVE_LEAN_DEG      3.0f    /* target shift; 1 deg was only ~8 % push, too little to see */
 #define DRIVE_TURN_PCT      20.0f   /* wheel difference when turning          */
 #define DRIVE_LEAN_RAMP     2.0f    /* deg/s: full lean reached in 1 s        */
 #define DRIVE_TURN_RAMP     40.0f   /* %/s: full turn reached in ~0.6 s       */
@@ -200,7 +234,7 @@
 /* Button demo: forward, stop, backward, stop. Each leg must be clearly
    longer than the ramp, or the robot spends the whole leg speeding up and
    barely moves.                                                             */
-#define DEMO_MOVE_MS        3000U   /* each forward / backward leg            */
+#define DEMO_MOVE_MS        3000U   /* blue button: drive forward this long, then stop */
 #define DEMO_PAUSE_MS       2000U   /* standing still between legs            */
 #define DEMO_TURN_MS        2000U   /* unused by the demo (keyboard only)     */
 #define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if w drives it backwards */
@@ -216,9 +250,14 @@
    about a second (SPEED_FILTER_S) is a measure of speed. Units are percent
    of motor power.
 
-       lean = SPEED_KP * (target - speed) + SPEED_KI * (sum of that error)
+       lean = target / PID_KP                      (feedforward)
+            + SPEED_KP * (target - speed)            (P)
+            + SPEED_KI * (sum of that error)         (I)
 
-   Too slow -> lean forward a little more. Too fast -> lean back. The I term
+   The feedforward is the lean that gives the target speed, known in advance
+   because the balance loop's average output is PID_KP x lean. It makes the
+   robot move straight away. The PI part then corrects what is left:
+   too slow -> lean forward a little more, too fast -> lean back. The I term
    removes what is left over, so the speed settles exactly on the target and
    stays there for as long as the robot drives. With a target of 0 the same
    loop stops the slow drift while standing, which also cancels most of a
@@ -226,7 +265,8 @@
 
    Blue button: drive forward at SPEED_FWD_PCT. Press again: stop.
    Set SPEED_LOOP 0 to go back to the plain balance + lean demo.             */
-#define SPEED_LOOP          1
+#define SPEED_LOOP          0       /* off: without encoders it oscillated; trim drift with the setpoint */
+#define SPEED_SIGN         -1.0f    /* -1: brake by leaning against the motion */
 #define SPEED_FWD_PCT       15.0f   /* forward speed, percent of motor power */
 #define SPEED_RAMP          10.0f   /* percent per second: gentle start/stop */
 #define SPEED_FILTER_S      1.0f    /* seconds of averaging for the estimate */
@@ -240,6 +280,9 @@
    TIM6 interrupt preempts it, so the loop still runs every 10 ms either way.
    The lab also requires the angles to be transmitted in real time, so turn it
    back on before the demo.                                                   */
+/* QTR-8A line sensor (qtr.c): read and print all 8 values at 10 Hz */
+#define QTR_ENABLED         1
+#define QTR_BLACK_FROM      3900U   /* at/above = black, below = white */
 #define PRINT_ENABLED       1
 /* 0 = readable text, 1 = CSV "acc,gyro,filtered", 2 = CSV plus the PID output */
 #define PLOT_MODE           0
