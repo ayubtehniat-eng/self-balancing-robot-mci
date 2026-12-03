@@ -174,16 +174,20 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
  <div class="card n"><span>error</span><b id="v_err">–</b></div>
  <div class="card n"><span>PID %</span><b id="v_pid">–</b></div>
  <div class="card n"><span>Kp / Kd</span><b id="v_g">–</b></div>
+ <div class="card n"><span>Encoder R (count)</span><b id="v_er">–</b><span id="v_ers"></span></div>
+ <div class="card n"><span>Encoder L (count)</span><b id="v_el">–</b><span id="v_els"></span></div>
 </div>
 <div class="card"><canvas id="c1"></canvas>
 <div class="leg"><span><i style="background:var(--filt)"></i>filt</span><span><i style="background:var(--sp)"></i>setpoint</span>
 <span><i style="background:var(--bal)"></i>bal</span><span><i style="background:var(--acc)"></i>acc</span></div></div>
-<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><b>QTR-8A &middot; 1, 3, 5, 7 measured &middot; 2, 4, 6, 8 estimated (dashed)</b><span class="hint">below 3900 = WHITE &middot; 3900+ = BLACK</span></div>
+<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><b>QTR-8A &middot; all 8 sensors</b><span class="hint">below 4010 = WHITE &middot; 4010+ = BLACK</span></div>
 <div id="qtiles" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-top:8px"></div>
 <div id="qbars" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;align-items:end;height:160px;margin-top:8px"></div>
 <div id="qnums" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums"></div></div>
 <div class="card" style="margin-top:12px"><canvas id="c2" style="height:140px"></canvas>
 <div class="leg"><span><i style="background:var(--pid)"></i>PID output %</span></div></div>
+<div class="card" style="margin-top:12px"><canvas id="c3" style="height:160px"></canvas>
+<div class="leg"><span><i style="background:var(--filt)"></i>encoder R speed (counts/s)</span><span><i style="background:var(--sp)"></i>encoder L speed (counts/s)</span></div></div>
 <div class="keys">
  <button data-k="{">sp −0.5</button><button data-k="[">sp −0.1</button>
  <button data-k="]">sp +0.1</button><button data-k="}">sp +0.5</button>
@@ -192,6 +196,12 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
  <button data-k="p">Kp −0.5</button><button data-k="P">Kp +0.5</button>
  <button data-k="d">Kd −0.02</button><button data-k="D">Kd +0.02</button>
  <button data-k="?">? print for config.h</button>
+</div>
+<div class="keys">
+ <button data-k="v">v: speed mode</button>
+ <button data-k="k">pos gain &minus;</button><button data-k="K">pos gain +</button>
+ <button data-k="j">speed gain &minus;</button><button data-k="J">speed gain +</button>
+ <button class="main" data-k="z">z: home = here</button>
 </div>
 <div class="keys">
  <button class="main" data-k="w">w forward</button><button class="main" data-k="s">s backward</button>
@@ -206,7 +216,7 @@ function css(v){return getComputedStyle(document.documentElement).getPropertyVal
 async function key(k){try{await fetch('/key',{method:'POST',body:k})}catch(e){}}
 document.querySelectorAll('button').forEach(b=>b.onclick=()=>key(b.dataset.k));
 document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey)return;
- if("[]{}hbPpDd?wsar ".includes(e.key)){key(e.key);e.preventDefault()}});
+ if("[]{}hbPpDd?wsar KkJjzv".includes(e.key)){key(e.key);e.preventDefault()}});
 function draw(id,series,fixed){const c=$(id),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
  c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.clearRect(0,0,w,h);
  if(!S.length)return;let lo=Infinity,hi=-Infinity;
@@ -221,27 +231,30 @@ function draw(id,series,fixed){const c=$(id),r=devicePixelRatio||1,w=c.clientWid
   S.forEach((p,i)=>{const v=p[s.k];if(v===undefined)return;i?g.lineTo(x(i+off),y(v)):g.moveTo(x(i+off),y(v))});g.stroke()})}
 async function tick(){try{const r=await fetch('/data?since='+since),d=await r.json();
  $('st').textContent=d.status+'  ·  '+(S.length?S.length+' samples':'waiting for data…');
- d.samples.forEach(s=>S.push(s[2]));if(S.length>N)S=S.slice(-N);
+ d.samples.forEach(s=>{const v=s[2];v.t=s[1];if(v.er!==undefined){const k=Math.max(0,S.length-5),q=S[k];if(q&&q.er!==undefined&&v.t>q.t){v.ers=(v.er-q.er)/(v.t-q.t);v.els=(v.el-q.el)/(v.t-q.t);}else{v.ers=0;v.els=0;}}S.push(v)});if(S.length>N)S=S.slice(-N);
  if(d.lines.length){const lg=$('log');d.lines.forEach(l=>lg.textContent+=l[1]+'\n');
   lg.textContent=lg.textContent.split('\n').slice(-200).join('\n');lg.scrollTop=1e9}
  since=d.seq;const p=S[S.length-1],f=(v,n)=>v===undefined?'–':v.toFixed(n);if(p){$('v_filt').textContent=f(p.filt,2);
   $('v_sp').textContent=f(p.sp,2);$('v_bal').textContent=f(p.bal,2);
   $('v_err').textContent=p.sp!==undefined?(p.filt-p.sp).toFixed(2):'–';$('v_pid').textContent=f(p.pid,1);
-  $('v_g').textContent=p.kp!==undefined?p.kp.toFixed(2)+' / '+p.kd.toFixed(3):'old firmware'}
+  $('v_g').textContent=p.kp!==undefined?p.kp.toFixed(2)+' / '+p.kd.toFixed(3):'old firmware';
+  if(p.er!==undefined){$('v_er').textContent=Math.round(p.er);$('v_el').textContent=Math.round(p.el);
+   const q=S[Math.max(0,S.length-21)];if(q&&q.er!==undefined){const n=Math.min(20,S.length-1)||1;
+    $('v_ers').textContent=' '+Math.round((p.er-q.er)*20/n)+' /s';$('v_els').textContent=' '+Math.round((p.el-q.el)*20/n)+' /s';}}}
  if(d.qtr&&d.qtr.length==8){
-  const r=d.qtr, PIN=['PB1','est.','PB13','est.','PD11','est.','PD13','est.'];
-  const v=[r[0],(r[0]+r[2])/2,r[2],(r[2]+r[4])/2,r[4],(r[4]+r[6])/2,r[6],r[6]];
+  const r=d.qtr, PIN=['PB1','PB0','PB13','PD10','PD11','PD12','PD13','PD14'];
+  const v=r.slice();
   const qb=$('qbars'),qn=$('qnums'),qt=$('qtiles');
   if(qt.children.length!=8){qt.innerHTML='';qb.innerHTML='';qn.innerHTML='';
    for(let i=0;i<8;i++){qt.innerHTML+='<div style="border:2px solid var(--line);border-radius:10px;padding:10px 2px;text-align:center;font-weight:600;font-size:12px"></div>';
     qb.innerHTML+='<div style="border-radius:4px 4px 0 0;height:0;border:1px solid var(--line)"></div>';qn.innerHTML+='<div></div>'}}
-  v.forEach((x,i)=>{const n=i+1,est=(n%2==0),blk=x>=3900,t=qt.children[i],b=qb.children[i];
+  v.forEach((x,i)=>{const n=i+1,est=false,blk=x>=4010,t=qt.children[i],b=qb.children[i];
    t.style.background=blk?'#111':'#fff';t.style.color=blk?'#fff':'#111';t.style.borderStyle=est?'dashed':'solid';t.style.opacity=est?'0.75':'1';
    t.innerHTML='S'+n+' &middot; '+PIN[i]+'<br><span style="font-size:15px">'+(blk?'BLACK':'WHITE')+'</span>';
    b.style.height=(4+96*x/4095)+'%';b.style.background=blk?'#222':'#e8e6df';b.style.borderStyle=est?'dashed':'solid';b.style.opacity=est?'0.6':'1';
    qn.children[i].innerHTML='S'+n+': '+Math.round(x)+(est?' (est.)':'')})}
  draw('c1',[{k:'acc',c:'--acc',w:1},{k:'bal',c:'--bal'},{k:'sp',c:'--sp',w:2},{k:'filt',c:'--filt',w:2}]);
- draw('c2',[{k:'pid',c:'--pid'}],[-10,10]);}catch(e){$('st').textContent='server not reachable'}
+ draw('c2',[{k:'pid',c:'--pid'}],[-10,10]);draw('c3',[{k:'ers',c:'--filt',w:2},{k:'els',c:'--sp',w:2}],[-50,50]);}catch(e){$('st').textContent='server not reachable'}
  setTimeout(tick,100)}tick();
 </script></body></html>"""
 

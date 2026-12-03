@@ -114,7 +114,7 @@
       Kp  8 -> Kd 0.57      Kp 12 -> Kd 0.86
    Raising Kp alone makes the robot stiff and prone to overshoot, because the
    damping no longer matches the push. Move them together.                   */
-#define PID_KD              0.17f   /* user choice */
+#define PID_KD              0.33f   /* best with QTR fitted (2 pm) */
 /* Low-pass on the rate used by the D term. 1.0 means no filtering.
    Filtering was tried (0.3) to reduce the small jitter, but it weakened and
    delayed the damping, and the robot swung in big slow rocks until it fell.
@@ -137,7 +137,7 @@
      1 kHz 1.07/18.7   2 kHz 1.25/20.0   4.8 kHz 1.15/18.9
      9.6 kHz 0.87/15.4 (best)   16 kHz fell   24 kHz fell              */
 #define MOTOR_PWM_PRESCALER 4U      /* 9.6 kHz */
-#define MOTOR_MAX_DUTY      70.0f   /* 100 tested: supply went into CC, voltage sagged */
+#define MOTOR_MAX_DUTY      85.0f   /* falls after pushes happened at the 70 cap; supply 3 A */
 /* Friction compensation: a motor does not turn at all below a certain duty,
    its dead zone. The floor is added on top of the demand rather than
    replacing it, which keeps the response continuous through zero.
@@ -146,8 +146,8 @@
    friction. If one wheel starts later than the other, every small correction
    turns the robot and the weaker side lags behind. Measure both with
    MOTOR_TEST_MODE 2 (below) and put each motor's starting duty here.        */
-#define MOTOR_MIN_DUTY_R    6.0f    /* best balancing run: wobble 0.97, jitter 16.5, 0 falls */
-#define MOTOR_MIN_DUTY_L    6.0f    /* same */
+#define MOTOR_MIN_DUTY_R    3.5f    /* steadiest standing with Kd 0.33 */
+#define MOTOR_MIN_DUTY_L    3.5f    /* same */
 /* The working robot has no slew limiting at all. 200 effectively disables it,
    because every unit of slew limiting is phase lag and phase lag is what
    makes a balancing loop oscillate.                                         */
@@ -288,7 +288,7 @@
    back on before the demo.                                                   */
 /* QTR-8A line sensor (qtr.c): read and print all 8 values at 10 Hz */
 #define QTR_ENABLED         1
-#define QTR_BLACK_FROM      3900U   /* at/above = black, below = white */
+#define QTR_BLACK_FROM      4010U   /* at/above = black */
 #define PRINT_ENABLED       1
 /* 0 = readable text, 1 = CSV "acc,gyro,filtered", 2 = CSV plus the PID output */
 #define PLOT_MODE           0
