@@ -146,8 +146,8 @@
    friction. If one wheel starts later than the other, every small correction
    turns the robot and the weaker side lags behind. Measure both with
    MOTOR_TEST_MODE 2 (below) and put each motor's starting duty here.        */
-#define MOTOR_MIN_DUTY_R    3.5f    /* user: wheels start at ~3-4 % */
-#define MOTOR_MIN_DUTY_L    3.5f    /* user: wheels start at ~3-4 % */
+#define MOTOR_MIN_DUTY_R    6.0f    /* best balancing run: wobble 0.97, jitter 16.5, 0 falls */
+#define MOTOR_MIN_DUTY_L    6.0f    /* same */
 /* The working robot has no slew limiting at all. 200 effectively disables it,
    because every unit of slew limiting is phase lag and phase lag is what
    makes a balancing loop oscillate.                                         */
@@ -226,15 +226,16 @@
 #define DRIVE_ENABLED       1       /* blue button demo + w/s/a/r keys */
 #define REMOTE_UART_ENABLED 1
 
-#define DRIVE_LEAN_DEG      3.0f    /* target shift; 1 deg was only ~8 % push, too little to see */
+#define DRIVE_LEAN_DEG      2.0f    /* 4 deg made it fall; 2 balances well */
+#define DRIVE_PUSH_PCT      8.0f    /* extra wheel push while driving, % (gets past friction/cables) */
 #define DRIVE_TURN_PCT      20.0f   /* wheel difference when turning          */
-#define DRIVE_LEAN_RAMP     2.0f    /* deg/s: full lean reached in 1 s        */
+#define DRIVE_LEAN_RAMP     2.0f    /* deg/s: full lean (and push) in 1 s */
 #define DRIVE_TURN_RAMP     40.0f   /* %/s: full turn reached in ~0.6 s       */
 
 /* Button demo: forward, stop, backward, stop. Each leg must be clearly
    longer than the ramp, or the robot spends the whole leg speeding up and
    barely moves.                                                             */
-#define DEMO_MOVE_MS        3000U   /* blue button: drive forward this long, then stop */
+#define DEMO_MOVE_MS        3000U   /* blue button: each leg; cables limit travel to ~3 s */
 #define DEMO_PAUSE_MS       2000U   /* standing still between legs            */
 #define DEMO_TURN_MS        2000U   /* unused by the demo (keyboard only)     */
 #define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if w drives it backwards */
@@ -273,6 +274,11 @@
 #define SPEED_KP            0.06f   /* degrees of lean per percent of error  */
 #define SPEED_KI            0.03f   /* degrees per (percent x second)        */
 #define SPEED_LEAN_MAX      4.0f    /* never lean more than this, degrees    */
+/* Live speed-loop mode (key v cycles 0 -> 1 -> 2): 0 = fixed lean,
+   1 = PI speed loop, 2 = PID speed loop. Forward speed is the target in %. */
+#define SPEED_MODE_DEFAULT  0
+#define SPEED_KD            0.02f   /* deg of lean per (% per second) of speed change */
+#define SPEED_D_LPF         0.05f   /* smoothing of the speed derivative (0..1) */
 
 /* ===================== Terminal output ===================================
    Set PRINT_ENABLED to 0 to switch all serial output off. Note that this does

@@ -39,6 +39,9 @@ static float speed_ramped = 0.0f;           /* target, eased in            */
 static float speed_est    = 0.0f;           /* averaged motor command      */
 static float speed_int    = 0.0f;           /* sum of speed error * dt     */
 static float speed_lean   = 0.0f;           /* lean the speed loop asks for*/
+static volatile uint8_t speed_mode = SPEED_MODE_DEFAULT;
+static float speed_prev = 0.0f;     /* previous measured speed, for D      */
+static float speed_dlpf = 0.0f;     /* filtered speed derivative           */
 static float last_output  = 0.0f;           /* previous motor command      */
 static volatile float s_speed = 0.0f;       /* for printing                */
 static volatile float s_lean  = 0.0f;
@@ -194,40 +197,56 @@ static void speed_loop_reset(void)
     speed_int    = 0.0f;
     speed_lean   = 0.0f;
     last_output  = 0.0f;
+    speed_prev   = 0.0f;
+    speed_dlpf   = 0.0f;
 }
 
-/* The speed loop: compare the estimated speed with the target and decide how
-   far to lean. Runs every DT inside the ISR but reacts over about a second,
-   much slower than the balance loop, so the two do not fight. */
-static float speed_loop_step(void)
+/* Speed loop mode, switchable live (key v):
+     0 = no speed loop: driving is a fixed lean (open loop)
+     1 = PI  speed loop: the loop picks the lean to hold the target speed
+     2 = PID speed loop: same plus a D term on the measured speed          */
+
+void    Balance_SetSpeedMode(uint8_t m) { speed_mode = (m > 2U) ? 0U : m; speed_int = 0.0f; }
+uint8_t Balance_GetSpeedMode(void)      { return speed_mode; }
+
+/* Measured speed, no encoders: the motor command averaged over
+   SPEED_FILTER_S. The quick balancing corrections cancel out; the steady
+   part is what moves the robot. Sign: measured on this robot, driving
+   towards a forward (+) lean needs a NEGATIVE motor command, so forward
+   speed = -average command. Updated every step in every mode. */
+static float speed_measure(void)
 {
-    /* Ease the target in, so starting and stopping are gentle */
-    speed_ramped = ramp_towards(speed_ramped, speed_target, SPEED_RAMP * DT);
-
-    /* Speed estimate: the motor command averaged over SPEED_FILTER_S. The
-       quick back-and-forth corrections of balancing cancel out; what is left
-       is the steady part, which is what sets the wheel speed. */
     speed_est += (last_output - speed_est) * (DT / SPEED_FILTER_S);
+    return -speed_est;
+}
 
-    float err = speed_ramped - speed_est;
+/* The speed loop: compare measured speed with the target and decide how far
+   to lean. Runs every DT but reacts over about a second, much slower than
+   the balance loop, so the two do not fight.
+       lean = feedforward + Kp*e + Ki*integral(e) - Kd*d(speed)/dt
+   The D term acts on the measured speed (not the error), so a change of
+   target does not kick it. */
+static float speed_loop_step(float v)
+{
+    speed_ramped = ramp_towards(speed_ramped, speed_target, SPEED_RAMP * DT);
+    float err = speed_ramped - v;
 
-    /* I term, with a clamp so it can never ask for more than the lean limit */
     speed_int += err * DT;
     const float int_max = SPEED_LEAN_MAX / SPEED_KI;
     if (speed_int >  int_max) speed_int =  int_max;
     if (speed_int < -int_max) speed_int = -int_max;
 
-    /* Feedforward: the balance loop settles at an average output of
-       PID_KP x lean, so the lean that gives the target speed is known in
-       advance. Starting from it means the robot moves straight away, the
-       same way the plain lean demo did; the PI part below then only has to
-       correct what is left (drift, friction, a slightly-off hold). */
-    float feedforward = speed_ramped / PID_KP;
+    float dv = (v - speed_prev) / DT;
+    speed_prev = v;
+    speed_dlpf += (dv - speed_dlpf) * SPEED_D_LPF;
 
-    /* SPEED_SIGN -1: measured on the robot, a held lean makes it keep
-       accelerating towards the lean, so braking needs a lean AGAINST the
-       motion. With +1 the loop leaned into the motion and ran away. */
-    float lean = SPEED_SIGN * (feedforward + SPEED_KP * err + SPEED_KI * speed_int);
+    /* At a steady speed the balance loop's average output is about
+       -Kp x lean, so the lean for the target speed is known in advance. */
+    float feedforward = speed_ramped / pid.kp;
+
+    float lean = feedforward + SPEED_KP * err + SPEED_KI * speed_int;
+    if (speed_mode == 2U) lean -= SPEED_KD * speed_dlpf;
+
     if (lean >  SPEED_LEAN_MAX) lean =  SPEED_LEAN_MAX;
     if (lean < -SPEED_LEAN_MAX) lean = -SPEED_LEAN_MAX;
     return lean;
@@ -343,10 +362,17 @@ void Balance_Step(void)
         drive_turn = ramp_towards(drive_turn, drive_turn_target,
                                   DRIVE_TURN_RAMP * DT);
         float target = setpoint + DRIVE_DIR_SIGN * drive_lean;
-#if SPEED_LOOP
-        speed_lean = speed_loop_step();
-        target += speed_lean;
-#endif
+        float v_meas = speed_measure();
+        if (speed_mode != 0U)
+        {
+            speed_lean = speed_loop_step(v_meas);
+            target += speed_lean;
+        }
+        else
+        {
+            speed_lean = 0.0f;
+            speed_int  = 0.0f;
+        }
 
         /* 3. The controller uses the filtered angle as its feedback and the
               gyroscope rate for its derivative term. */
@@ -387,7 +413,17 @@ void Balance_Step(void)
 
         /* 4. Same output to both wheels keeps it upright; the turn is added
               to one wheel and taken from the other. */
-        drive_motors(output, DRIVE_TURN_SIGN * drive_turn);
+        /* Direct wheel push while driving: friction and the cables hold a
+           gently leaning robot in place, so add a push to the wheels on top
+           of the balance output, scaled with the eased-in lean so it starts
+           and stops smoothly. Sign (measured): moving towards a forward (+)
+           lean needs a NEGATIVE motor command. */
+        float push = 0.0f;
+        if (DRIVE_LEAN_DEG > 0.0f)
+        {
+            push = -DRIVE_PUSH_PCT * (drive_lean / DRIVE_LEAN_DEG) * DRIVE_DIR_SIGN;
+        }
+        drive_motors(output + push, DRIVE_TURN_SIGN * drive_turn);
         driving = 1;
 
         /* Average angle while standing still. Over a few seconds the robot
@@ -407,7 +443,7 @@ void Balance_Step(void)
     /* Only simple mode drives; this keeps the other modes warning-free */
     (void)ramp_towards; (void)drive_motors; (void)drive_lean; (void)drive_turn;
     (void)speed_loop_step; (void)speed_loop_reset;
-    s_speed = speed_est;
+    s_speed = -speed_est;          /* forward speed, % */
     s_lean  = speed_lean;
 
     s_armed = driving;
@@ -480,9 +516,10 @@ void Balance_Print(void)
     uprintf("%.2f,%.2f,%.2f,%.2f,%u\r\n",
             acc_angle, gyro_angle, angle, output, (unsigned)armed);
 #else
-    uprintf("acc=%.2f gyro=%.2f filt=%.2f rate=%.1f pid=%.1f arm=%u bal=%.2f sp=%.2f kp=%.2f kd=%.3f hz=%lu\r\n",
+    uprintf("acc=%.2f gyro=%.2f filt=%.2f rate=%.1f pid=%.1f arm=%u bal=%.2f sp=%.2f kp=%.2f kd=%.3f hz=%lu spd=%.1f lean=%.2f mode=%u\r\n",
             acc_angle, gyro_angle, angle, rate, output, (unsigned)armed,
-            bal, setpoint, pid.kp, pid.kd, (unsigned long)Motor_PwmHz());
+            bal, setpoint, pid.kp, pid.kd, (unsigned long)Motor_PwmHz(),
+            speed, lean, (unsigned)speed_mode);
     (void)speed; (void)lean;
 #if QTR_ENABLED
     static uint8_t qtr_div = 0;

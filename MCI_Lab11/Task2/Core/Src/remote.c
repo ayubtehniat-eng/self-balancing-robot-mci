@@ -68,6 +68,7 @@ static void demo_stop(const char *why)
 {
     demo_running = 0;
     Balance_SetDrive(0.0f, 0.0f);
+    Balance_SetSpeed(0.0f);
     demo_led(0);
     uprintf("Demo %s\r\n", why);
 }
@@ -75,7 +76,16 @@ static void demo_stop(const char *why)
 static void demo_begin_step(void)
 {
     demo_start = HAL_GetTick();
-    Balance_SetDrive(demo[demo_index].lean, demo[demo_index].turn);
+    if (Balance_GetSpeedMode() == 0U)
+    {
+        Balance_SetDrive(demo[demo_index].lean, demo[demo_index].turn);
+    }
+    else
+    {
+        float dir = (demo[demo_index].lean > 0.0f) ? 1.0f : (demo[demo_index].lean < 0.0f) ? -1.0f : 0.0f;
+        Balance_SetDrive(0.0f, demo[demo_index].turn);
+        Balance_SetSpeed(dir * SPEED_FWD_PCT);
+    }
     uprintf("> %s\r\n", demo[demo_index].name);
 }
 
@@ -209,6 +219,16 @@ static void keyboard_poll(void)
 
     switch (key)
     {
+        /* ---- speed loop mode: v cycles fixed lean -> PI -> PID ---- */
+        case 'v': case 'V':
+        {
+            uint8_t m = (uint8_t)((Balance_GetSpeedMode() + 1U) % 3U);
+            Balance_SetDrive(0.0f, 0.0f);
+            Balance_SetSpeed(0.0f);
+            Balance_SetSpeedMode(m);
+            uprintf("> speed mode %u (%s)\r\n", (unsigned)m, m == 0U ? "fixed lean" : m == 1U ? "PI" : "PID");
+            return;
+        }
         /* ---- live PWM frequency: 1..6 ---- */
         case '1': Motor_SetPwmPrescaler(47); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
         case '2': Motor_SetPwmPrescaler(23); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
@@ -246,17 +266,14 @@ static void keyboard_poll(void)
 #if DRIVE_ENABLED
     switch (key)
     {
-#if SPEED_LOOP
         case 'w': case 'W':
-            Balance_SetSpeed(+DRIVE_DIR_SIGN * SPEED_FWD_PCT); uprintf("> forward\r\n");  break;
+            if (Balance_GetSpeedMode() == 0U) Balance_SetDrive(+DRIVE_LEAN_DEG, 0.0f);
+            else { Balance_SetDrive(0.0f, 0.0f); Balance_SetSpeed(+DRIVE_DIR_SIGN * SPEED_FWD_PCT); }
+            uprintf("> forward\r\n");  break;
         case 's': case 'S':
-            Balance_SetSpeed(-DRIVE_DIR_SIGN * SPEED_FWD_PCT); uprintf("> backward\r\n"); break;
-#else
-        case 'w': case 'W':
-            Balance_SetDrive(+DRIVE_LEAN_DEG, 0.0f);  uprintf("> forward\r\n");  break;
-        case 's': case 'S':
-            Balance_SetDrive(-DRIVE_LEAN_DEG, 0.0f);  uprintf("> backward\r\n"); break;
-#endif
+            if (Balance_GetSpeedMode() == 0U) Balance_SetDrive(-DRIVE_LEAN_DEG, 0.0f);
+            else { Balance_SetDrive(0.0f, 0.0f); Balance_SetSpeed(-DRIVE_DIR_SIGN * SPEED_FWD_PCT); }
+            uprintf("> backward\r\n"); break;
         case 'a': case 'A':
             Balance_SetDrive(0.0f, +DRIVE_TURN_PCT);  uprintf("> left\r\n");     break;
         case 'r': case 'R':

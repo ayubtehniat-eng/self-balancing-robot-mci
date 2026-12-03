@@ -51,4 +51,8 @@ float Balance_GetKp(void);
 float Balance_GetKd(void);
 void  Balance_SetGains(float kp, float kd);
 
+/* Speed loop mode, live: 0 = fixed lean, 1 = PI, 2 = PID */
+void    Balance_SetSpeedMode(uint8_t m);
+uint8_t Balance_GetSpeedMode(void);
+
 #endif /* BALANCE_H */
