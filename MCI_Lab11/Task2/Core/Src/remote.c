@@ -12,6 +12,7 @@
 #include "config.h"
 #include "uart_print.h"
 #include "motor.h"
+#include "linefollow.h"
 
 /* Defaults, used when config.h does not set these. That way this file can be
    dropped in on its own without touching config.h. */
@@ -211,6 +212,16 @@ static void keyboard_poll(void)
         return;
     }
 
+    /* A byte with a framing or noise error is noise (for example from a
+       loose or unplugged adapter), not a key: read it and drop it. */
+    if (__HAL_UART_GET_FLAG(uart, UART_FLAG_FE) || __HAL_UART_GET_FLAG(uart, UART_FLAG_NE))
+    {
+        (void)uart->Instance->RDR;
+        __HAL_UART_CLEAR_FEFLAG(uart);
+        __HAL_UART_CLEAR_NEFLAG(uart);
+        return;
+    }
+
     char key = (char)(uart->Instance->RDR & 0xFFU);
 
     float sp = Balance_GetSetpoint();
@@ -229,6 +240,10 @@ static void keyboard_poll(void)
             uprintf("> speed mode %u (%s)\r\n", (unsigned)m, m == 0U ? "fixed lean" : m == 1U ? "PI" : "PID");
             return;
         }
+        /* ---- line following on/off ---- */
+        case 'f': case 'F': Line_Toggle(); return;
+        case 'n': Line_AdjustPush(-2.0f); return;
+        case 'N': Line_AdjustPush(+2.0f); return;
         /* ---- live PWM frequency: 1..6 ---- */
         case '1': Motor_SetPwmPrescaler(47); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
         case '2': Motor_SetPwmPrescaler(23); uprintf("> pwm %lu Hz\r\n", (unsigned long)Motor_PwmHz()); return;
@@ -267,10 +282,12 @@ static void keyboard_poll(void)
     switch (key)
     {
         case 'w': case 'W':
+            Line_Stop("drive key");
             if (Balance_GetSpeedMode() == 0U) Balance_SetDrive(+DRIVE_LEAN_DEG, 0.0f);
             else { Balance_SetDrive(0.0f, 0.0f); Balance_SetSpeed(+DRIVE_DIR_SIGN * SPEED_FWD_PCT); }
             uprintf("> forward\r\n");  break;
         case 's': case 'S':
+            Line_Stop("drive key");
             if (Balance_GetSpeedMode() == 0U) Balance_SetDrive(-DRIVE_LEAN_DEG, 0.0f);
             else { Balance_SetDrive(0.0f, 0.0f); Balance_SetSpeed(-DRIVE_DIR_SIGN * SPEED_FWD_PCT); }
             uprintf("> backward\r\n"); break;
@@ -279,6 +296,7 @@ static void keyboard_poll(void)
         case 'r': case 'R':
             Balance_SetDrive(0.0f, -DRIVE_TURN_PCT);  uprintf("> right\r\n");    break;
         case ' ': case 'x': case 'X':
+            Line_Stop("drive key");
             Balance_SetDrive(0.0f, 0.0f);
             Balance_SetSpeed(0.0f);                   uprintf("> stop\r\n");     break;
         default:
@@ -294,6 +312,12 @@ void Remote_Init(UART_HandleTypeDef *huart)
 {
     uart = huart;
     demo_led(0);
+
+    /* Pull-up on the receive pin (PC5, USART1 RX). Without it the pin floats
+       when the USB-serial adapter is unplugged, and noise on it is read as
+       random key presses (stop, setpoint, gains). Done here rather than in
+       the CubeMX code so a regenerate cannot undo it. */
+    GPIOC->PUPDR = (GPIOC->PUPDR & ~(3UL << (5U * 2U))) | (1UL << (5U * 2U));
 #if !DRIVE_ENABLED
     uprintf("Balancing only. Keys: ] [ } { setpoint, h hold-angle, b bal, P p Kp, D d Kd, ? print\r\n");
 #elif SPEED_LOOP
@@ -308,6 +332,7 @@ void Remote_Init(UART_HandleTypeDef *huart)
 
 void Remote_Poll(void)
 {
+    Line_Poll();
 #if DRIVE_ENABLED
     demo_poll();
 #else

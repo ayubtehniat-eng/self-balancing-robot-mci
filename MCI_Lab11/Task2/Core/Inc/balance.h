@@ -25,6 +25,11 @@ void Balance_Step(void);
    from the main loop. Passing 0, 0 stops and just balances. */
 void Balance_SetDrive(float lean_deg, float turn_pct);
 
+/* Extra wheel push while driving forward, in % at full lean (default
+   DRIVE_PUSH_PCT). Line following sets its own, stronger value. */
+void  Balance_SetPush(float pct);
+float Balance_GetPush(void);
+
 /* Set the speed the speed loop should hold, in percent of motor power:
    positive is forward, 0 is stand still. Ramped in by the control loop.
    Only used with SPEED_LOOP 1. Safe to call from the main loop. */

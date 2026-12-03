@@ -29,6 +29,7 @@ static volatile float setpoint = 0.0f;  /* balance angle; keys can change it liv
    The ramped copies are only touched inside the ISR. */
 static volatile float drive_lean_target = 0.0f;
 static volatile float drive_turn_target = 0.0f;
+static volatile float drive_push_pct = DRIVE_PUSH_PCT;
 static float drive_lean = 0.0f;
 static float drive_turn = 0.0f;
 
@@ -167,6 +168,9 @@ void Balance_SetDrive(float lean_deg, float turn_pct)
     drive_lean_target = lean_deg;
     drive_turn_target = turn_pct;
 }
+
+void  Balance_SetPush(float pct) { drive_push_pct = pct; }
+float Balance_GetPush(void)      { return drive_push_pct; }
 
 void Balance_SetSpeed(float speed_pct)
 {
@@ -357,8 +361,13 @@ void Balance_Step(void)
         /* 2. Ease the driving command in, then shift the balance target by
               the lean. With the speed loop on, the speed loop chooses the
               lean so the robot holds a steady speed (or stands still). */
+        /* Lean in gently, but take it back out faster (also when the target
+           is on the other side of zero, i.e. braking). */
+        float lean_rate = (fabsf(drive_lean_target) < fabsf(drive_lean) ||
+                           drive_lean_target * drive_lean < 0.0f)
+                          ? DRIVE_STOP_RAMP : DRIVE_LEAN_RAMP;
         drive_lean = ramp_towards(drive_lean, drive_lean_target,
-                                  DRIVE_LEAN_RAMP * DT);
+                                  lean_rate * DT);
         drive_turn = ramp_towards(drive_turn, drive_turn_target,
                                   DRIVE_TURN_RAMP * DT);
         float target = setpoint + DRIVE_DIR_SIGN * drive_lean;
@@ -421,7 +430,7 @@ void Balance_Step(void)
         float push = 0.0f;
         if (DRIVE_LEAN_DEG > 0.0f)
         {
-            push = -DRIVE_PUSH_PCT * (drive_lean / DRIVE_LEAN_DEG) * DRIVE_DIR_SIGN;
+            push = -drive_push_pct * (drive_lean / DRIVE_LEAN_DEG) * DRIVE_DIR_SIGN;
         }
         drive_motors(output + push, DRIVE_TURN_SIGN * drive_turn);
         driving = 1;

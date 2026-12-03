@@ -106,7 +106,7 @@
    here:  Kp 14 -> 2.15,  Kd 1.0 -> 0.154,  I limit 40 -> 6.2.
    Expressed as behaviour, Kp reaches full output at about 46 degrees of lean
    rather than 12, which is far gentler than it first looks.                 */
-#define PID_KP              15.0f   /* user choice; Kp 12 swayed more on the floor */
+#define PID_KP              16.0f   /* 15 swayed a little while line following (3 Dec); Kp 12 swayed more */
 #define PID_KI              0.0f    /* 0: Ki 0.1 built up into slow sway       */
 /* Keep Kd in proportion to Kp. The working robot's own note says to hold
    KD = KP / 14, and that ratio is unit-freƒe so it carries straight across:
@@ -229,8 +229,11 @@
 #define DRIVE_LEAN_DEG      2.0f    /* 4 deg made it fall; 2 balances well */
 #define DRIVE_PUSH_PCT      8.0f    /* extra wheel push while driving, % (gets past friction/cables) */
 #define DRIVE_TURN_PCT      20.0f   /* wheel difference when turning          */
-#define DRIVE_LEAN_RAMP     2.0f    /* deg/s: full lean (and push) in 1 s */
-#define DRIVE_TURN_RAMP     40.0f   /* %/s: full turn reached in ~0.6 s       */
+#define DRIVE_LEAN_RAMP     5.0f    /* deg/s: 2 reacted too slowly while line following;
+                                       1 deg line lean now in 0.2 s, 2 deg (w) in 0.4 s */
+#define DRIVE_STOP_RAMP     10.0f   /* deg/s when easing the lean back / braking:
+                                       faster, so it stops instead of rolling on */
+#define DRIVE_TURN_RAMP     600.0f  /* %/s: doubled again for faster line turns */
 
 /* Button demo: forward, stop, backward, stop. Each leg must be clearly
    longer than the ramp, or the robot spends the whole leg speeding up and
@@ -293,5 +296,38 @@
 /* 0 = readable text, 1 = CSV "acc,gyro,filtered", 2 = CSV plus the PID output */
 #define PLOT_MODE           0
 #define AXIS_TEST           0       /* 1 = print raw axes instead of angles   */
+
+/* ===================== Line following (linefollow.c) ====================
+   Key f toggles. Position -1 (line under sensor 1) .. +1 (under sensor 8).
+   turn = LINE_TURN_SIGN * (LINE_KP * pos + LINE_KD * d(pos)/dt), in % of
+   wheel difference. Flip LINE_TURN_SIGN if it steers away from the line. */
+#define LINE_PERIOD_MS      20U     /* 50 Hz */
+#define LINE_LEAN_DEG       1.0f    /* forward lean while following; 2 was too fast.
+                                       The push scales with it: 14 % x 1.0/2 = 7 % */
+/* Measured 3 Dec: with the 8 % drive push the balance loop held the robot
+   back (+7 % average) and the wheels got only ~1 % net, so it stood still on
+   a centred line. Line following uses its own push; keys n / N change it
+   live by 2 %. */
+#define LINE_PUSH_PCT       14.0f
+#define LINE_PUSH_MAX       30.0f
+/* Auto start, so no USART is needed: once the robot is standing upright with
+   the line under the sensor for LINE_AUTO_WAIT_MS, line following starts by
+   itself. After "line lost", putting it back on the line starts it again.
+   Stopping it by key (f / w / s / space) blocks the auto start until the
+   robot is picked up or falls. Set to 0 to start only with the f key. */
+#define LINE_AUTO_START     1
+#define LINE_AUTO_WAIT_MS   3000U
+#define LINE_START_CENTRE   0.3f    /* auto start only with the line in the middle
+                                       (|pos| <= this, about S4/S5) the whole 3 s */
+#define LINE_KP             50.0f   /* % turn per unit of position (doubled from 25, 3 Dec) */
+#define LINE_KD             3.0f    /* % turn per (unit/s) (doubled from 1.5) */
+#define LINE_TURN_MAX       60.0f   /* % (40 before; 80 would leave the motors no
+                                       headroom to keep it balanced) */
+#define LINE_TURN_SLOW      0.7f    /* line at the edge: only 30 % of the lean */
+#define LINE_TURN_SIGN      1.0f
+#define LINE_LOST_MS        300U    /* all white this long = line ended: stop */
+/* On "line lost" it leans back briefly to brake, then just balances. */
+#define LINE_BRAKE_DEG      1.5f
+#define LINE_BRAKE_MS       500U
 
 #endif /* CONFIG_H */

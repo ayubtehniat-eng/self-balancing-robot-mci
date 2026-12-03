@@ -18,6 +18,7 @@ PAIR = re.compile(r'(\w+)=\s*(-?[\d.]+)')
 lines = []            # (seq, text)
 samples = []          # (seq, t, dict)
 qtr = []              # latest 8 QTR readings
+line = {}             # latest line-follow state
 seq = 0
 lock = threading.Lock()
 fd = None
@@ -89,6 +90,9 @@ def _reader():
             with lock:
                 seq += 1
                 vals = {k.lower(): float(v) for k, v in PAIR.findall(text)}
+                if "lf" in vals and "lp" in vals:
+                    line.clear(); line.update(vals)
+                    continue
                 if "q1" in vals and "q8" in vals:
                     qtr[:] = [vals["q%d" % i] for i in range(1, 9)]
                     continue
@@ -120,7 +124,7 @@ class H(BaseHTTPRequestHandler):
                 s = [(n, t, v) for n, t, v in samples if n > since]
                 l = [(n, x) for n, x in lines if n > since]
                 last = seq
-            self.send(200, json.dumps({"seq": last, "status": status, "samples": s, "lines": l, "qtr": qtr}))
+            self.send(200, json.dumps({"seq": last, "status": status, "samples": s, "lines": l, "qtr": qtr, "line": line}))
         else:
             self.send(200, PAGE, "text/html; charset=utf-8")
 
@@ -174,6 +178,7 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
  <div class="card n"><span>error</span><b id="v_err">–</b></div>
  <div class="card n"><span>PID %</span><b id="v_pid">–</b></div>
  <div class="card n"><span>Kp / Kd</span><b id="v_g">–</b></div>
+ <div class="card n"><span>Line follow</span><b id="v_lf">–</b><span id="v_lfd"></span></div>
  <div class="card n"><span>Encoder R (count)</span><b id="v_er">–</b><span id="v_ers"></span></div>
  <div class="card n"><span>Encoder L (count)</span><b id="v_el">–</b><span id="v_els"></span></div>
 </div>
@@ -184,6 +189,19 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
 <div id="qtiles" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-top:8px"></div>
 <div id="qbars" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;align-items:end;height:160px;margin-top:8px"></div>
 <div id="qnums" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums"></div></div>
+<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>Steering &middot; where it would turn</b><span class="hint" id="lf_mode">line follow off: preview only, wheels not steered</span></div>
+<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-top:10px">
+ <div id="lf_left" style="text-align:right;font-size:28px;font-weight:700;opacity:.15">&larr; LEFT</div>
+ <div id="lf_pct" style="font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;min-width:70px;text-align:center">–</div>
+ <div id="lf_right" style="font-size:28px;font-weight:700;opacity:.15">RIGHT &rarr;</div></div>
+<div style="position:relative;height:34px;margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden">
+ <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line)"></div>
+ <div id="lf_bar" style="position:absolute;top:6px;bottom:6px;left:50%;width:0;background:var(--pid);border-radius:4px"></div></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px"><span>turn left 30%</span><span>0</span><span>turn right 30%</span></div>
+<div style="position:relative;height:26px;margin-top:12px;background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/14.2857% 100%;border:1px solid var(--line);border-radius:8px">
+ <div id="lf_dot" style="position:absolute;top:3px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:#111;border:2px solid #fff;left:50%;box-shadow:0 0 0 1px #111"></div></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px"><span>S1 side (pos −1)</span><span>line position</span><span>S8 side (pos +1)</span></div>
+<div id="lf_txt" class="hint" style="margin-top:8px"></div></div>
 <div class="card" style="margin-top:12px"><canvas id="c2" style="height:140px"></canvas>
 <div class="leg"><span><i style="background:var(--pid)"></i>PID output %</span></div></div>
 <div class="card" style="margin-top:12px"><canvas id="c3" style="height:160px"></canvas>
@@ -198,6 +216,8 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
  <button data-k="?">? print for config.h</button>
 </div>
 <div class="keys">
+ <button class="main" data-k="f" style="background:#2b8a3e;border-color:#2b8a3e">f: line follow on/off</button>
+ <button data-k="n">line push &minus;2%</button><button data-k="N">line push +2%</button>
  <button data-k="v">v: speed mode</button>
  <button data-k="k">pos gain &minus;</button><button data-k="K">pos gain +</button>
  <button data-k="j">speed gain &minus;</button><button data-k="J">speed gain +</button>
@@ -216,7 +236,7 @@ function css(v){return getComputedStyle(document.documentElement).getPropertyVal
 async function key(k){try{await fetch('/key',{method:'POST',body:k})}catch(e){}}
 document.querySelectorAll('button').forEach(b=>b.onclick=()=>key(b.dataset.k));
 document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey)return;
- if("[]{}hbPpDd?wsar KkJjzv".includes(e.key)){key(e.key);e.preventDefault()}});
+ if("[]{}hbPpDd?wsar KkJjzvfnN".includes(e.key)){key(e.key);e.preventDefault()}});
 function draw(id,series,fixed){const c=$(id),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
  c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.clearRect(0,0,w,h);
  if(!S.length)return;let lo=Infinity,hi=-Infinity;
@@ -241,6 +261,19 @@ async function tick(){try{const r=await fetch('/data?since='+since),d=await r.js
   if(p.er!==undefined){$('v_er').textContent=Math.round(p.er);$('v_el').textContent=Math.round(p.el);
    const q=S[Math.max(0,S.length-21)];if(q&&q.er!==undefined){const n=Math.min(20,S.length-1)||1;
     $('v_ers').textContent=' '+Math.round((p.er-q.er)*20/n)+' /s';$('v_els').textContent=' '+Math.round((p.el-q.el)*20/n)+' /s';}}}
+ const st=$('st');st.style.color=/no USB|cannot open|port lost/.test(d.status)?'#e03131':'';
+ if(d.line&&d.line.lf!==undefined){const L=d.line,tn=+L.turn,ps=+L.lp,nb=+L.nb,ok=nb>0&&nb<8;
+  $('v_lf').textContent=(L.lf?'ON':'off')+' · pos '+ps.toFixed(2);$('v_lfd').textContent=' black '+nb+' · turn '+tn.toFixed(0)+'%'+(L.lpush!==undefined?' · push '+(+L.lpush).toFixed(0)+'%':'');
+  $('lf_mode').textContent=L.lf?'line follow ON: wheels are being steered':(+L.lwait>0?'auto start in '+(L.lwait/1000).toFixed(1)+' s':(+L.lblk?'line follow off (stopped by key: pick it up to re-enable auto start)':'line follow off: auto starts after 3 s with the line in the middle'));
+  $('lf_mode').style.color=L.lf?'#2b8a3e':'';
+  const lt=tn>0.5,rt=tn<-0.5;$('lf_left').style.opacity=lt?1:.15;$('lf_right').style.opacity=rt?1:.15;
+  $('lf_pct').textContent=ok?(Math.abs(tn).toFixed(0)+'%'):'no line';
+  const b=$('lf_bar'),wp=Math.min(Math.abs(tn),30)/30*50;b.style.width=wp+'%';b.style.left=(tn>0?50-wp:50)+'%';
+  $('lf_dot').style.left=(50+Math.max(-1,Math.min(1,ps))*50)+'%';$('lf_dot').style.opacity=ok?1:.25;
+  let t;if(!ok)t=nb>=8?'All 8 sensors see black: robot lifted or lying down, counts as no line.':'No sensor sees black: no line under it.';
+  else{const side=ps<-0.05?'S1 side':ps>0.05?'S8 side':'centre';t='Line is on the '+side+' → it would steer '+(lt?'LEFT':rt?'RIGHT':'straight')+'.';
+   if(Math.abs(ps)>0.05&&(lt||rt))t+=' To follow the line it must turn TOWARD the side the line is on (S1 is on the robot\'s left, so a line on the S1 side should mean LEFT). If it turns away, flip LINE_TURN_SIGN.';}
+  $('lf_txt').textContent=t;}
  if(d.qtr&&d.qtr.length==8){
   const r=d.qtr, PIN=['PB1','PB0','PB13','PD10','PD11','PD12','PD13','PD14'];
   const v=r.slice();
