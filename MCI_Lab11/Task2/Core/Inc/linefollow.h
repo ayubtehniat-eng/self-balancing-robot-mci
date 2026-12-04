@@ -1,16 +1,13 @@
 /**
   ******************************************************************************
   * @file    linefollow.h
-  * @brief   Line following with the QTR-8A while balancing.
+  * @brief   Line following with the QTR-8A, started by the blue USER button.
   *
-  * Every LINE_PERIOD_MS the 8 sensors are read, each one is black or white
-  * (QTR_BLACK_FROM), and the black ones give a line position from -1 (under
-  * sensor 1) to +1 (under sensor 8). The robot drives forward with the normal
-  * drive lean + push and turns in proportion to the position (PD), so the
-  * line moves back under the middle. If no sensor sees black for
-  * LINE_LOST_MS, driving stops and the robot just balances.
-  *
-  * Key f toggles line following on and off.
+  * Press the button while the robot balances: it searches for the line for
+  * LINE_SEARCH_MS, then follows it. Every LINE_PERIOD_MS the 8 sensors are
+  * read, the line position (-1 .. +1) gives the steering (PD), and a small
+  * forward lean drives the robot. If the line is gone for LINE_LOST_MS it
+  * brakes and goes back to plain balancing. Press again to stop.
   ******************************************************************************
   */
 #ifndef LINEFOLLOW_H
@@ -18,12 +15,8 @@
 
 #include "main.h"
 
-void    Line_Toggle(void);       /* f key */
-uint8_t Line_IsOn(void);
-void    Line_Stop(const char *why);
-void    Line_AdjustPush(float delta);   /* n / N keys */
-
-/* Call from the main loop; never waits */
-void    Line_Poll(void);
+void    Line_Init(void);   /* print the help line, LED off               */
+void    Line_Poll(void);   /* call every main-loop pass; never blocks     */
+uint8_t Line_IsOn(void);   /* 1 while following the line                  */
 
 #endif /* LINEFOLLOW_H */

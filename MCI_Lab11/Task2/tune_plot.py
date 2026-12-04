@@ -185,7 +185,7 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
 <div class="card"><canvas id="c1"></canvas>
 <div class="leg"><span><i style="background:var(--filt)"></i>filt</span><span><i style="background:var(--sp)"></i>setpoint</span>
 <span><i style="background:var(--bal)"></i>bal</span><span><i style="background:var(--acc)"></i>acc</span></div></div>
-<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><b>QTR-8A &middot; all 8 sensors</b><span class="hint">below 4010 = WHITE &middot; 4010+ = BLACK</span></div>
+<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><b>QTR-8A &middot; all 8 sensors</b><span class="hint">below 3940 = WHITE &middot; 3940+ = BLACK</span></div>
 <div id="qtiles" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-top:8px"></div>
 <div id="qbars" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;align-items:end;height:160px;margin-top:8px"></div>
 <div id="qnums" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums"></div></div>
@@ -281,7 +281,7 @@ async function tick(){try{const r=await fetch('/data?since='+since),d=await r.js
   if(qt.children.length!=8){qt.innerHTML='';qb.innerHTML='';qn.innerHTML='';
    for(let i=0;i<8;i++){qt.innerHTML+='<div style="border:2px solid var(--line);border-radius:10px;padding:10px 2px;text-align:center;font-weight:600;font-size:12px"></div>';
     qb.innerHTML+='<div style="border-radius:4px 4px 0 0;height:0;border:1px solid var(--line)"></div>';qn.innerHTML+='<div></div>'}}
-  v.forEach((x,i)=>{const n=i+1,est=false,blk=x>=4010,t=qt.children[i],b=qb.children[i];
+  v.forEach((x,i)=>{const n=i+1,est=false,blk=x>=3940,t=qt.children[i],b=qb.children[i];
    t.style.background=blk?'#111':'#fff';t.style.color=blk?'#fff':'#111';t.style.borderStyle=est?'dashed':'solid';t.style.opacity=est?'0.75':'1';
    t.innerHTML='S'+n+' &middot; '+PIN[i]+'<br><span style="font-size:15px">'+(blk?'BLACK':'WHITE')+'</span>';
    b.style.height=(4+96*x/4095)+'%';b.style.background=blk?'#222':'#e8e6df';b.style.borderStyle=est?'dashed':'solid';b.style.opacity=est?'0.6':'1';

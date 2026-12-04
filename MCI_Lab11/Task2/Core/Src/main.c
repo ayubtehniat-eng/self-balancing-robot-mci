@@ -24,7 +24,7 @@
 #include "config.h"
 #include "uart_print.h"
 #include "balance.h"
-#include "remote.h"
+#include "linefollow.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -123,8 +123,8 @@ int main(void)
   /* Sensors, calibration, balance angle, controller and motors */
   Balance_Init(&hi2c1, &hspi1, &htim3, &htim2);
 
-  /* Keyboard driving over the same UART: w/a/s/d, space to stop */
-  Remote_Init(&huart1);
+  /* Line following: started by the blue USER button */
+  Line_Init();
 
   /* Start the fixed-rate control loop. Everything above had to finish first,
      because the setup code and the ISR share the same I2C and SPI buses. */
@@ -142,9 +142,9 @@ int main(void)
     /* The main loop only prints. The control loop runs in the TIM6 interrupt,
        because a UART transmission takes about 1.7 ms and would wreck its
        timing if it happened inside the loop. */
-    /* Check the keyboard for a driving command. This only reads a byte if
-       one has arrived, so it never waits. */
-   Remote_Poll();
+    /* Line following: checks the blue button and, at 50 Hz, the QTR-8A.
+       It never waits, and it only asks the balance loop for a lean/turn. */
+    Line_Poll();
 
     if (Balance_PrintDue())
     {

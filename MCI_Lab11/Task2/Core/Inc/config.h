@@ -86,10 +86,10 @@
    start-up means the hold was off and the robot will drift.               */
 #define CAL_ACCEL           0       /* 0 = absolute angle, needed for a fixed setpoint */
 #define USE_FIXED_SETPOINT  1       /* 1 = use SETPOINT_FIXED_DEG below      */
-#define SETPOINT_FIXED_DEG  -4.3f   /* tuned live by user 2026-12-02 */
+#define SETPOINT_FIXED_DEG  -4.6f   /* measured bal= -4.62 on 4 Dec (push test: no falls, 0.69 deg sd) */
 /* Self-adjusting setpoint (balance.c): moves the setpoint until the average
    motor push is zero. Starts from SETPOINT_FIXED_DEG every power-on. */
-#define SETPOINT_AUTOTRIM   0
+#define SETPOINT_AUTOTRIM   0       /* off: it walked the setpoint onto the QTR (4 Dec) */
 #define TRIM_AVG_S          2.0f    /* seconds of averaging of the push        */
 #define TRIM_RATE           0.02f   /* deg/s per % of average push (5 % -> 0.1 deg/s) */
 #define TRIM_LIMIT_DEG      3.0f    /* never more than this from the fixed value */
@@ -106,7 +106,7 @@
    here:  Kp 14 -> 2.15,  Kd 1.0 -> 0.154,  I limit 40 -> 6.2.
    Expressed as behaviour, Kp reaches full output at about 46 degrees of lean
    rather than 12, which is far gentler than it first looks.                 */
-#define PID_KP              16.0f   /* 15 swayed a little while line following (3 Dec); Kp 12 swayed more */
+#define PID_KP              15.0f   /* 9.5 V supply: 15 held 0.72-0.85 deg sd; 13 swayed more (1.12) */
 #define PID_KI              0.0f    /* 0: Ki 0.1 built up into slow sway       */
 /* Keep Kd in proportion to Kp. The working robot's own note says to hold
    KD = KP / 14, and that ratio is unit-freƒe so it carries straight across:
@@ -114,7 +114,7 @@
       Kp  8 -> Kd 0.57      Kp 12 -> Kd 0.86
    Raising Kp alone makes the robot stiff and prone to overshoot, because the
    damping no longer matches the push. Move them together.                   */
-#define PID_KD              0.33f   /* best with QTR fitted (2 pm) */
+#define PID_KD              0.33f   /* 0.29 at 9.5 V buzzed less but swayed more */
 /* Low-pass on the rate used by the D term. 1.0 means no filtering.
    Filtering was tried (0.3) to reduce the small jitter, but it weakened and
    delayed the damping, and the robot swung in big slow rocks until it fell.
@@ -137,7 +137,7 @@
      1 kHz 1.07/18.7   2 kHz 1.25/20.0   4.8 kHz 1.15/18.9
      9.6 kHz 0.87/15.4 (best)   16 kHz fell   24 kHz fell              */
 #define MOTOR_PWM_PRESCALER 4U      /* 9.6 kHz */
-#define MOTOR_MAX_DUTY      85.0f   /* falls after pushes happened at the 70 cap; supply 3 A */
+#define MOTOR_MAX_DUTY      100.0f  /* 4 Dec: falls after pushes sat at the 85 cap; supply has no current limit now */
 /* Friction compensation: a motor does not turn at all below a certain duty,
    its dead zone. The floor is added on top of the demand rather than
    replacing it, which keeps the response continuous through zero.
@@ -201,48 +201,20 @@
    room with no terminal: lit means armed and driving.                        */
 #define ARM_LED_ENABLED     1
 
-/* ===================== Driving ===========================================
-   The robot moves while balancing. Press the blue USER button to run the
-   drive demo (forward, stop, backward, stop, left, right). With the USB
-   module plugged in and REMOTE_UART_ENABLED 1 the keyboard works too:
-
-       w  forward      s  backward      a  turn left      d  turn right
-       space or x  stop (stand still, keep balancing)
-
-   Forward and backward work by shifting the balance target a little. With
-   Ki = 0 the robot settles upright again and the leftover output becomes a
-   steady wheel speed, so a small lean gives a steady crawl, not a run-away.
-   Turning adds power to one wheel and takes the same from the other, so the
-   average, which is what keeps it upright, does not change.
-
+/* ===================== Driving (used by line following) =================
+   The robot moves while balancing by shifting the balance target a little
+   (lean) and by giving one wheel more power than the other (turn). Only
+   linefollow.c asks for this; with no request the robot just balances.
    Changes are ramped in gently, because a sudden jump in the target would
    kick the P term and make the robot lurch.                                  */
-/* Balancing only: blue button and w/s/a/d driving are switched off.
-   The keyboard is used for live tuning instead (see remote.c):
-     ] [  setpoint +-0.1     } {  setpoint +-0.5
-     h    setpoint = angle now     b  setpoint = bal= (average while balancing)
-     P p  Kp +-0.5           D d  Kd +-0.02
-     ?    print values to paste back into this file                         */
-#define DRIVE_ENABLED       1       /* blue button demo + w/s/a/r keys */
-#define REMOTE_UART_ENABLED 1
-
-#define DRIVE_LEAN_DEG      2.0f    /* 4 deg made it fall; 2 balances well */
-#define DRIVE_PUSH_PCT      8.0f    /* extra wheel push while driving, % (gets past friction/cables) */
-#define DRIVE_TURN_PCT      20.0f   /* wheel difference when turning          */
-#define DRIVE_LEAN_RAMP     5.0f    /* deg/s: 2 reacted too slowly while line following;
-                                       1 deg line lean now in 0.2 s, 2 deg (w) in 0.4 s */
+#define DRIVE_LEAN_DEG      2.0f    /* scale for the push: push x lean / 2 deg */
+#define DRIVE_PUSH_PCT      8.0f    /* wheel push used while braking, %        */
+#define DRIVE_LEAN_RAMP     5.0f    /* deg/s: 1 deg line lean in 0.2 s          */
 #define DRIVE_STOP_RAMP     10.0f   /* deg/s when easing the lean back / braking:
                                        faster, so it stops instead of rolling on */
-#define DRIVE_TURN_RAMP     600.0f  /* %/s: doubled again for faster line turns */
-
-/* Button demo: forward, stop, backward, stop. Each leg must be clearly
-   longer than the ramp, or the robot spends the whole leg speeding up and
-   barely moves.                                                             */
-#define DEMO_MOVE_MS        3000U   /* blue button: each leg; cables limit travel to ~3 s */
-#define DEMO_PAUSE_MS       2000U   /* standing still between legs            */
-#define DEMO_TURN_MS        2000U   /* unused by the demo (keyboard only)     */
-#define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if w drives it backwards */
-#define DRIVE_TURN_SIGN     1.0f    /* flip to -1.0f if a turns it right      */
+#define DRIVE_TURN_RAMP     600.0f  /* %/s: fast enough for line turns         */
+#define DRIVE_DIR_SIGN      1.0f    /* flip to -1.0f if it drives backwards    */
+#define DRIVE_TURN_SIGN     1.0f    /* flip to -1.0f if it turns the wrong way */
 
 /* ===================== Speed loop (no encoders) ==========================
    The balance loop above keeps the robot upright. This slower loop sits on
@@ -291,7 +263,7 @@
    back on before the demo.                                                   */
 /* QTR-8A line sensor (qtr.c): read and print all 8 values at 10 Hz */
 #define QTR_ENABLED         1
-#define QTR_BLACK_FROM      4010U   /* at/above = black */
+#define QTR_BLACK_FROM      3940U   /* at/above = black. 4 Dec re-fit: floor ~3850, tape ~3990 */
 #define PRINT_ENABLED       1
 /* 0 = readable text, 1 = CSV "acc,gyro,filtered", 2 = CSV plus the PID output */
 #define PLOT_MODE           0
@@ -309,16 +281,9 @@
    a centred line. Line following uses its own push; keys n / N change it
    live by 2 %. */
 #define LINE_PUSH_PCT       14.0f
-#define LINE_PUSH_MAX       30.0f
-/* Auto start, so no USART is needed: once the robot is standing upright with
-   the line under the sensor for LINE_AUTO_WAIT_MS, line following starts by
-   itself. After "line lost", putting it back on the line starts it again.
-   Stopping it by key (f / w / s / space) blocks the auto start until the
-   robot is picked up or falls. Set to 0 to start only with the f key. */
-#define LINE_AUTO_START     1
-#define LINE_AUTO_WAIT_MS   3000U
-#define LINE_START_CENTRE   0.3f    /* auto start only with the line in the middle
-                                       (|pos| <= this, about S4/S5) the whole 3 s */
+/* Blue USER button: search for the line this long (balancing in place),
+   then follow it if it is under the sensor. Press again to stop. */
+#define LINE_SEARCH_MS      3000U
 #define LINE_KP             50.0f   /* % turn per unit of position (doubled from 25, 3 Dec) */
 #define LINE_KD             3.0f    /* % turn per (unit/s) (doubled from 1.5) */
 #define LINE_TURN_MAX       60.0f   /* % (40 before; 80 would leave the motors no

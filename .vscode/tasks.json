@@ -1,0 +1,152 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Robot: Build + Flash",
+      "type": "shell",
+      "command": "bash flash_mac.sh",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Robot: Clean Build + Flash + Verify",
+      "type": "shell",
+      "command": "bash flash_mac.sh --clean --verify",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Robot: Build only",
+      "type": "shell",
+      "command": "bash flash_mac.sh --build-only",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Robot: Flash only (last build)",
+      "type": "shell",
+      "command": "bash flash_mac.sh --flash-only",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Robot: Check ST-LINK + serial port",
+      "type": "shell",
+      "command": "st-info --probe; echo; ls /dev/cu.usb* 2>/dev/null || echo 'no USB-serial adapter'",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Robot: Dashboard (http://localhost:8765)",
+      "type": "shell",
+      "command": "python3 tune_plot.py",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/Task2",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "isBackground": true
+    },
+    {
+      "label": "Report: Save last 150 s + make plots",
+      "type": "shell",
+      "command": "ts=$(date +%Y%m%d_%H%M%S); mkdir -p data && curl -sf http://localhost:8765/data -o data/run_$ts.json && cp data/run_$ts.json data/dashboard_dump.json && echo \"saved data/run_$ts.json\" && python3 make_plots.py || echo \"Dashboard not running? Start the Robot: Dashboard task first.\"",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/report",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Report: Build PDF",
+      "type": "shell",
+      "command": "pdflatex -interaction=nonstopmode main.tex >/dev/null && pdflatex -interaction=nonstopmode main.tex | tail -2 && open main.pdf",
+      "options": {
+        "cwd": "${workspaceFolder}/MCI_Lab11/report",
+        "env": {
+          "PATH": "/opt/homebrew/bin:${env:HOME}/Library/Python/3.9/bin:${env:PATH}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    }
+  ]
+}
