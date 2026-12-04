@@ -197,7 +197,7 @@ pre{margin:0;max-height:180px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
 <div style="position:relative;height:34px;margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden">
  <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line)"></div>
  <div id="lf_bar" style="position:absolute;top:6px;bottom:6px;left:50%;width:0;background:var(--pid);border-radius:4px"></div></div>
-<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px"><span>turn left 30%</span><span>0</span><span>turn right 30%</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px"><span>turn left 60%</span><span>0</span><span>turn right 60%</span></div>
 <div style="position:relative;height:26px;margin-top:12px;background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/14.2857% 100%;border:1px solid var(--line);border-radius:8px">
  <div id="lf_dot" style="position:absolute;top:3px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:#111;border:2px solid #fff;left:50%;box-shadow:0 0 0 1px #111"></div></div>
 <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px"><span>S1 side (pos −1)</span><span>line position</span><span>S8 side (pos +1)</span></div>
@@ -264,11 +264,11 @@ async function tick(){try{const r=await fetch('/data?since='+since),d=await r.js
  const st=$('st');st.style.color=/no USB|cannot open|port lost/.test(d.status)?'#e03131':'';
  if(d.line&&d.line.lf!==undefined){const L=d.line,tn=+L.turn,ps=+L.lp,nb=+L.nb,ok=nb>0&&nb<8;
   $('v_lf').textContent=(L.lf?'ON':'off')+' · pos '+ps.toFixed(2);$('v_lfd').textContent=' black '+nb+' · turn '+tn.toFixed(0)+'%'+(L.lpush!==undefined?' · push '+(+L.lpush).toFixed(0)+'%':'');
-  $('lf_mode').textContent=L.lf?'line follow ON: wheels are being steered':(+L.lwait>0?'auto start in '+(L.lwait/1000).toFixed(1)+' s':(+L.lblk?'line follow off (stopped by key: pick it up to re-enable auto start)':'line follow off: auto starts after 3 s with the line in the middle'));
+  $('lf_mode').textContent=L.lf?'FOLLOWING: wheels are being steered':(+L.lwait>0?'searching for the line… starts in '+(L.lwait/1000).toFixed(1)+' s':'off (preview only): press the blue button to start');
   $('lf_mode').style.color=L.lf?'#2b8a3e':'';
-  const lt=tn>0.5,rt=tn<-0.5;$('lf_left').style.opacity=lt?1:.15;$('lf_right').style.opacity=rt?1:.15;
+  const lt=tn<-0.5,rt=tn>0.5;$('lf_left').style.opacity=lt?1:.15;$('lf_right').style.opacity=rt?1:.15;
   $('lf_pct').textContent=ok?(Math.abs(tn).toFixed(0)+'%'):'no line';
-  const b=$('lf_bar'),wp=Math.min(Math.abs(tn),30)/30*50;b.style.width=wp+'%';b.style.left=(tn>0?50-wp:50)+'%';
+  const b=$('lf_bar'),wp=Math.min(Math.abs(tn),60)/60*50;b.style.width=wp+'%';b.style.left=(tn>0?50:50-wp)+'%';
   $('lf_dot').style.left=(50+Math.max(-1,Math.min(1,ps))*50)+'%';$('lf_dot').style.opacity=ok?1:.25;
   let t;if(!ok)t=nb>=8?'All 8 sensors see black: robot lifted or lying down, counts as no line.':'No sensor sees black: no line under it.';
   else{const side=ps<-0.05?'S1 side':ps>0.05?'S8 side':'centre';t='Line is on the '+side+' → it would steer '+(lt?'LEFT':rt?'RIGHT':'straight')+'.';

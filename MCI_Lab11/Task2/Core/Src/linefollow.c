@@ -143,7 +143,8 @@ void Line_Poll(void)
     uint8_t seen = (n > 0U) && (n < QTR_COUNT);
 
     /* Steering: PD on the line position. Worked out every cycle so the
-       dashboard shows which way it would turn (positive = left). */
+       dashboard shows which way it would turn (positive = right: a line on
+       the S8/right side gives + position and + turn, and it follows). */
     float turn = 0.0f;
     if (seen)
     {
